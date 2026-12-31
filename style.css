@@ -92,3 +92,9 @@ nav a b{filter:grayscale(1)}nav a.on b{filter:none}
 .dchips{display:flex;flex-wrap:wrap;gap:6px}
 .dchip{border:1px solid #D5DBE8;background:#fff;color:#111;border-radius:999px;padding:8px 13px;font:700 14px inherit;font-family:inherit;cursor:pointer}
 .dchip.on{background:#111;color:#fff;border-color:#111}
+
+/* Batch page: teacher per day */
+.btr{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid #EEE;margin-top:8px}
+.btd{width:92px;flex:none}
+.btr select{flex:1;min-width:0}
+.btr select.btx{border-color:#E5484D;color:#B42318}
