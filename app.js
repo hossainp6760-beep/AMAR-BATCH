@@ -321,10 +321,13 @@
       return ss.length ? ss.map((x) => dayName(x.day) + ' ' + fmtT(x.start_time)).join(' · ') : t('noSlots'); };
     const firstMin = (b) => { const m = slots.filter((x) => x.batch_id === b.id && x.approved).map((x) => toMin(x.start_time)); return m.length ? Math.min(...m) : 9999; };
     const isPend = (b) => b.status === 'pending' || (b.status === 'active' && b.pending);
-    const bCard = (b) => { const n = cnt(b.id); const over = b.capacity && n > b.capacity;
-      return `<div class="card"><div class="row"><div class="sp"><b>${esc(bSub(b))}</b> ${stPill(b)}<div class="muted">${esc(b.name)}${b.class_level ? ' · ' + clsName(b.class_level) : ''}${b.fee ? ' · ৳' + num(b.fee) : ''}</div>
-        <div class="muted">🕒 ${esc(schedTxt(b))}</div>
-        <div class="muted" style="${over ? 'color:#B42318;font-weight:700' : ''}">${t('seats')}: ${num(n)}${b.capacity ? ' / ' + num(b.capacity) : ''}${over ? ' ⚠' : ''}${b.is_open ? '' : ' · ' + t('admClosed')}</div>
+    const schedLines = (b) => { const g = {}; slots.filter((x) => x.batch_id === b.id && x.approved).forEach((x) => { const k = String(x.start_time).slice(0, 5); (g[k] = g[k] || []).push(+x.day); });
+      const ks = Object.keys(g).sort(); return ks.length ? ks.map((k) => `${g[k].sort((p, q) => DAY_ORDER.indexOf(p) - DAY_ORDER.indexOf(q)).map(dayName).join(', ')} · ${fmtT(k)}`) : [t('noSlots')]; };
+    const bCard = (b, inSub) => { const n = cnt(b.id); const over = b.capacity && n > b.capacity;
+      return `<div class="card"><div class="row"><div class="sp">${schedLines(b).map((l) => `<div style="font-weight:800;font-size:16px">🕒 ${esc(l)}</div>`).join('')}
+        ${inSub ? '' : `<div class="muted">${esc(bSub(b))}${b.class_level ? ' · ' + clsName(b.class_level) : ''}</div>`}
+        <div class="muted" style="${over ? 'color:#B42318;font-weight:700' : ''}">${t('seats')}: ${num(n)}${b.capacity ? ' / ' + num(b.capacity) : ''}${over ? ' ⚠' : ''}${b.fee ? ' · ৳' + num(b.fee) : ''}${b.is_open ? '' : ' · ' + t('admClosed')}</div>
+        <div style="margin-top:4px">${stPill(b)}</div>
         ${b.status === 'returned' && b.admin_note ? `<div class="muted" style="color:#B42318">${t('note')}: ${esc(b.admin_note)}</div>` : ''}</div>
         <button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit" onclick="__o('bEdit','${b.id}')">${t('fEdit')}</button></div></div>`; };
     const bvCard = (ico, title, sub, red, act) => `<div class="card bvc" onclick="${act}"><div class="row"><div class="sp"><b>${title}</b><div class="muted">${sub}</div></div>${red ? `<span class="bvr">${num(red)}</span>` : ''}<span class="muted" style="font-size:20px">›</span></div></div>`;
@@ -334,7 +337,7 @@
       return `<div class="bvcr">${parts.join(' › ')}</div>`; };
     const drawList = () => {
       const q = bvQ.trim().toLowerCase();
-      if (q) { const r = batches.filter((b) => (bSub(b) + ' ' + b.name).toLowerCase().includes(q)); return r.length ? r.map(bCard).join('') : `<div class="muted">${t('noBatch')}</div>`; }
+      if (q) { const r = batches.filter((b) => (bSub(b) + ' ' + b.name).toLowerCase().includes(q)); return r.length ? r.map((x) => bCard(x)).join('') : `<div class="muted">${t('noBatch')}</div>`; }
       if (!bvCls) {
         const pc = batches.filter(isPend).length;
         const keys = [...ADM_KEYS, 'common'];
@@ -342,7 +345,7 @@
           + `<div class="bvg">` + keys.map((k) => { const l = batches.filter((b) => bCls(b) === k); const p = l.filter(isPend).length; const st = l.reduce((a, b) => a + cnt(b.id), 0);
             return `<div class="bvt" onclick="__bv('c','${k}')">${p ? `<span class="bvr">${num(p)}</span>` : ''}<div class="bvn">${k === 'common' ? t('commonCourse') : k === 'ssc' ? t('sscOpt') : k === 'admission' ? t('admissionOpt') : num(k)}</div><div class="muted">${num(l.length)} ${t('bvBatch')} · ${num(st)} ${t('bvStd')}</div></div>`; }).join('') + `</div>`;
       }
-      if (bvCls === 'pend') { const r = batches.filter(isPend); return r.length ? r.map(bCard).join('') : `<div class="muted">${t('nothingPending')}</div>`; }
+      if (bvCls === 'pend') { const r = batches.filter(isPend); return r.length ? r.map((x) => bCard(x)).join('') : `<div class="muted">${t('nothingPending')}</div>`; }
       const inCls = batches.filter((b) => bCls(b) === bvCls);
       if (!bvSub) { const m = {}; const cs = csub.filter((x) => x.class_level === bvCls);
         cs.forEach((x) => { m[x.subject] = m[x.subject] || []; });
@@ -352,7 +355,7 @@
         return (ks.length ? ks.map((k) => `<div class="card bvc" onclick="__bv('s','${encodeURIComponent(k)}')"><div class="row"><div class="sp"><b>${esc(k)}</b><div class="muted">${num(m[k].length)} ${t('bvBatch')} · ${num(m[k].reduce((a, b) => a + cnt(b.id), 0))} ${t('bvStd')}</div></div>${m[k].filter(isPend).length ? `<span class="bvr">${num(m[k].filter(isPend).length)}</span>` : ''}${idOf[k] ? `<button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit;margin-right:6px" onclick="event.stopPropagation();__bvDel('${idOf[k]}')">✕</button>` : ''}<span class="muted" style="font-size:20px">›</span></div></div>`).join('') : `<div class="muted">${t('bvNoSub')}</div>`)
           + `<div class="card" style="margin-top:10px"><label style="margin-top:0">＋ ${t('bvAddSub')}</label><div style="display:flex;gap:6px"><input id="bvnew" style="flex:1" placeholder="${esc(t('facSubject'))}"><button class="btn" style="flex:none;width:80px" onclick="__bvAdd()">${t('fSave')}</button></div></div>`; }
       const r = inCls.filter((b) => bSub(b) === bvSub).sort((x, y) => (isPend(y) - isPend(x)) || firstMin(x) - firstMin(y));
-      return r.length ? r.map(bCard).join('') : `<div class="muted">${t('noBatch')}</div>`;
+      return r.length ? r.map((x) => bCard(x, true)).join('') : `<div class="muted">${t('noBatch')}</div>`;
     };
     const list = '';
     const sel = cur ? cur.staff_ids || [] : [];
