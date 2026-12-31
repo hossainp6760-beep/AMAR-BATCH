@@ -385,7 +385,7 @@
       <div class="card"><div class="row"><div class="sp"><b style="font-size:18px">${esc(b.subject || b.name)} · ${b.class_level ? clsName(b.class_level) : t('commonCourse')}</b>${slotLines(slots, b).map((l) => `<div>🕒 ${esc(l)}</div>`).join('')}
         <div class="muted">${t('seats')}: ${num(n)}${b.capacity ? ' / ' + num(b.capacity) : ''}${b.fee ? ' · ৳' + num(b.fee) : ''}</div>
         <div class="muted" style="margin-top:6px">${t('btTeachers')}: <b style="color:var(--ink)">${names(mineT)}</b></div><div class="muted">${t('btAssts')}: <b style="color:var(--ink)">${names(asst)}</b></div></div>
-        <button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit" onclick="__o('bEdit','${b.id}')">${t('fEdit')}</button></div></div>
+        <button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit" onclick="__o('bEdit','${b.id}')">${t('fEdit')}</button></div>${n ? `<button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit;margin-top:10px" onclick="__o('bStu','${b.id}')">${t('stSee')} ›</button>` : ''}</div>
       ${teachers.length ? '' : `<div class="card" style="border-color:#F3B4B4;background:#FFF5F5">${t('btNoTeacher')}</div>`}
       <div class="card"><b>${t('btRoutine')}</b><div class="muted" style="font-size:13px">${t('btRoutineH')}</div>${mySlots.length > 1 ? `<div class="btr"><div class="btd"><b>${t('btAll')}</b></div><select onchange="__bt('all','',this)">${allT === null ? `<option value="" selected>${t('btMixed')}</option>` + opts('').replace(/<option value="">.*?<\/option>/, '') : opts(allT)}</select></div>` : ''}${mySlots.map(slotRow).join('') || `<div class="muted">${t('noSlots')}</div>`}
         <button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit;margin-top:10px" onclick="__o('rtB','${b.id}')">${t('bgEditSched')}</button></div>
@@ -735,6 +735,7 @@
     const reload = () => adminScreen();
     if (act === 'bEdit') { batchEdit = id; return reload(); }
     if (act === 'rtB') { adminTab = 'batches'; bvOne = id; bvRt = true; routineBatch = id; batchEdit = null; slotEdit = null; return reload(); }
+    if (act === 'bStu') { const { data: b } = await sb.from('batches').select('class_level').eq('id', id).single(); adminTab = 'student'; adminQ = ''; stCls = (b && b.class_level) || 'common'; stBatch = id; stOne = null; window.scrollTo(0, 0); return reload(); }
     if (act === 'openB') { adminTab = 'batches'; bvOne = id; bvRt = false; batchEdit = null; window.scrollTo(0, 0); return reload(); }
     if (act === 'sEdit') { slotEdit = id; return reload(); }
     if (act === 'bDel') {
@@ -1155,15 +1156,85 @@
   }
 
 
-  let adminTab = 'pending', adminQ = '', facEdit = null;
+  let adminTab = 'pending', adminQ = '', facEdit = null, stCls = null, stBatch = null, stOne = null;
+  // the server returns at most 1000 rows per call, so read page by page
+  async function fetchAll(mk) {
+    const data = [];
+    for (let i = 0; ; i += 1000) { const r = await mk().range(i, i + 999); if (r.error) return r; data.push(...(r.data || [])); if (!r.data || r.data.length < 1000) return { data, error: null }; }
+  }
   const CLASS_KEYS = ['5', '6', '7', '8', '9', '10', '11', '12', 'admission'];
+  // ---- Students: class -> batch -> student ----
+  function studentsTab(c) {
+    const { head, bar, isAdmin, people, byId, batches, slots, bm, enrolls, searchBox, wireSearch, showX } = c;
+    const studs = people.filter((p) => p.role === 'student');
+    const inB = {}, anyB = new Set(); enrolls.forEach((e) => { if (e.status === 'approved') (inB[e.student_id] = inB[e.student_id] || []).push(e); if (e.status !== 'rejected') anyB.add(e.student_id); });
+    const lvl = (b) => b.class_level || 'common';
+    const has = (p, f) => (inB[p.id] || []).some((e) => bm[e.batch_id] && f(bm[e.batch_id]));
+    const inCls = (p, k) => p.class_level === k || ((k === 'ssc' || k === 'common') && has(p, (b) => lvl(b) === k));
+    const of = (k) => (k === 'none' ? studs.filter((p) => !anyB.has(p.id)) : k === 'nocls' ? studs.filter((p) => !p.class_level) : studs.filter((p) => inCls(p, k)));
+    const kName = (k) => (k === 'none' ? t('stNoB') : k === 'nocls' ? t('stNoCls') : lvlName(k));
+    const bName = (b) => `${b.subject || b.name} · ${slotLines(slots, b)[0]}`;
+    const sRow = (p) => `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;gap:12px;align-items:center;cursor:pointer" onclick="__st('one','${p.id}')">${avatar(p, 42)}<div class="sp" style="min-width:0"><b>${esc(p.full_name)}</b><div class="muted">${esc(p.student_code || '')}</div></div><span class="muted" style="font-size:20px">›</span></div>`;
+    const listHtml = (l) => (l.length ? `<div class="card" style="padding-top:4px">${l.slice().sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '', 'bn')).map(sRow).join('')}</div>` : `<div class="muted">${t('noUsers')}</div>`);
+    const show = (body) => { $app.innerHTML = head() + `<main>${bar}${body}</main>${tabs('admin')}`; };
+    window.__st = async (act, v, el) => {
+      let e = null;
+      if (act === 'cls') { stCls = v || null; stBatch = null; stOne = null; }
+      else if (act === 'b') { stBatch = v || null; }
+      else if (act === 'one') { stOne = v || null; window.scrollTo(0, 0); }
+      else if (act === 'add') { const bid = el.value; if (!bid) return; el.disabled = true;
+        const old = enrolls.find((x) => x.student_id === stOne && x.batch_id === bid);
+        e = old ? (await sb.from('enrollments').update({ status: 'approved' }).eq('id', old.id)).error : (await sb.from('enrollments').insert({ student_id: stOne, batch_id: bid, status: 'approved' })).error; }
+      else if (act === 'rem') { if (!confirm(t('stRemQ'))) return; e = (await sb.from('enrollments').update({ status: 'rejected' }).eq('id', v)).error; }
+      else if (act === 'lvl') { if (!el.value) return; const r = await sb.from('profiles').update({ class_level: el.value }).eq('id', stOne).select('id'); e = r.error || (r.data.length ? null : { message: t('err') }); }
+      if (e) alert(e.message || t('err'));
+      return ['cls', 'b', 'one'].includes(act) ? studentsTab(c) : adminScreen();
+    };
+    const p = stOne && studs.find((x) => x.id === stOne);
+    if (p) {
+      const tel = (lbl, n) => `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;align-items:center"><div class="sp"><div class="muted" style="font-size:13px">${lbl}</div><b>${n ? esc(n) : '—'}</b></div>${n ? `<a class="pill p-ok" style="text-decoration:none;padding:9px 16px" href="tel:${esc(n)}">${t('stCall')}</a>` : ''}</div>`;
+      const mine = inB[p.id] || [], my = new Set(mine.map((e) => e.batch_id));
+      const free = batches.filter((b) => b.status === 'active' && !my.has(b.id));
+      const near = free.filter((b) => b.class_level === p.class_level || !b.class_level), far = free.filter((b) => !near.includes(b));
+      const bo = (b) => `<option value="${b.id}">${esc(lvlName(lvl(b)) + ' · ' + bName(b))}</option>`;
+      const par = people.filter((x) => x.role === 'parent' && x.parent_of === p.id);
+      return show(`<div class="bvcr"><a onclick="__st('one','')">‹ ${t('back')}</a></div>
+        <div class="card"><div class="row" style="gap:14px;align-items:center">${avatar(p, 60)}<div class="sp"><b style="font-size:19px">${esc(p.full_name)}</b><div class="muted">${esc(p.student_code || '')}</div><div class="muted">${p.class_level ? clsName(p.class_level) : `<span style="color:#B42318">${t('stNoCls')}</span>`}${p.school ? ' · ' + esc(p.school) : ''}</div></div></div>
+          <div style="margin-top:10px">${tel(t('stOwn'), p.phone)}${tel(t('stGuard') + (par.length ? ' · ' + esc(par[0].full_name) : ''), p.guardian_phone)}</div>
+          <a class="btn" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:10px" href="#/progress/${p.id}">${t('pgOpen')}</a></div>
+        <div class="card"><b>${t('stBatches')}</b>${mine.map((e) => { const b = bm[e.batch_id]; const by = isAdmin && byId[e.approved_by]; return `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;margin-top:8px"><div class="sp"><b>${esc(b ? b.subject || b.name : '—')}</b>${b ? `<div class="muted">${esc(lvlName(lvl(b)) + ' · ' + slotLines(slots, b)[0])}</div>` : ''}${by ? `<div class="muted" style="font-size:12px">${t('approvedBy')}: ${esc(by.full_name)}</div>` : ''}</div><button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit" onclick="__st('rem','${e.id}')">${t('stRem')}</button></div>`; }).join('') || `<div class="muted" style="margin-top:6px">${t('stNoB')}</div>`}
+          <label>＋ ${t('stAdd')}</label><select onchange="__st('add','',this)"><option value="">—</option>${near.length ? `<optgroup label="${esc(t('stNear'))}">${near.map(bo).join('')}</optgroup>` : ''}${far.length ? `<optgroup label="${esc(t('stFar'))}">${far.map(bo).join('')}</optgroup>` : ''}</select></div>
+        ${isAdmin ? `<div class="card"><label style="margin-top:0">${t('stChange')}</label><select onchange="__st('lvl','',this)"><option value="">—</option>${CLASS_KEYS.map((k) => `<option value="${k}" ${p.class_level === k ? 'selected' : ''}>${clsName(k)}</option>`).join('')}</select>
+          <div style="display:flex;gap:8px;margin-top:16px"><button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit;padding:10px 14px" onclick="__adm('mkA','${p.id}')">${t('mkA')}</button><button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit;padding:10px 14px" onclick="__adm('del','${p.id}')">${t('del')}</button></div></div>` : ''}`);
+    }
+    stOne = null;
+    const browse = () => {
+      if (!stCls) {
+        const nc = of('nocls').length, nb = of('none').length;
+        const flag = (k, n) => (n ? `<div class="card bvc" onclick="__st('cls','${k}')"><div class="row"><div class="sp"><b>${kName(k)}</b></div><span class="bvr">${num(n)}</span><span class="muted" style="font-size:20px">›</span></div></div>` : '');
+        return `<div class="muted" style="margin-bottom:10px">${t('stTotal')}: <b style="color:var(--ink)">${num(studs.length)}</b></div>` + flag('nocls', nc) + flag('none', nb)
+          + `<div class="bvg">${[...ADM_KEYS, 'common'].map((k) => `<div class="bvt" onclick="__st('cls','${k}')"><div class="bvn">${/^\d+$/.test(k) ? num(k) : lvlName(k)}</div><div class="muted">${num(of(k).length)} ${t('bvStd')}</div></div>`).join('')}</div>`;
+      }
+      const bs = batches.filter((b) => b.status === 'active' && lvl(b) === stCls);
+      if (stBatch && !bs.some((b) => b.id === stBatch)) stBatch = null;
+      const nIn = (b) => studs.filter((x) => has(x, (z) => z.id === b.id)).length;
+      const chip = (id, txt) => `<button class="dchip ${(stBatch || '') === id ? 'on' : ''}" style="flex:none;white-space:nowrap" onclick="__st('b','${id}')">${txt}</button>`;
+      const l = stBatch ? studs.filter((x) => has(x, (z) => z.id === stBatch)) : of(stCls);
+      return `<div class="bvcr"><a onclick="__st('cls','')">${t('studentsTab')}</a> › <b>${kName(stCls)}</b></div>${bs.length ? `<div class="dayst">${chip('', t('pgAll') + ' · ' + num(of(stCls).length))}${bs.map((b) => chip(b.id, esc(bName(b)) + ' · ' + num(nIn(b)))).join('')}</div>` : ''}${listHtml(l)}`;
+    };
+    show(`${searchBox}<div id="alist"></div>`);
+    wireSearch(() => { const q = adminQ.trim().toLowerCase();
+      const hit = q ? studs.filter((x) => ['full_name', 'student_code', 'phone', 'guardian_phone'].some((f) => String(x[f] || '').toLowerCase().includes(q))) : null;
+      document.getElementById('alist').innerHTML = hit ? listHtml(hit.slice(0, 60)) : browse(); showX(); });
+  }
+
   async function adminScreen() {
     const isAdmin = me.role === 'admin';
     const head = () => top(t('adminT'), me.full_name, null, avatar(me, 44));
     $app.innerHTML = head() + `<main>${t('loading')}</main>${tabs('admin')}`;
     const [pr, enAll, bt, fc, sl, csr] = await Promise.all([
-      sb.from('profiles').select('*').order('created_at', { ascending: false }),
-      sb.from('enrollments').select('*'),
+      fetchAll(() => sb.from('profiles').select('*').order('created_at', { ascending: false }).order('id')),
+      fetchAll(() => sb.from('enrollments').select('*').order('id')),
       sb.from('batches').select('*'),
       sb.from('faculty').select('*').order('full_name'),
       sb.from('batch_slots').select('*'),
@@ -1209,6 +1280,8 @@
       $app.innerHTML = head() + `<main>${bar}${body}${isAdmin ? pendApprovals({ batches, slots, byId, bm }) : ''}</main>${tabs('admin')}`;
     } else if (['batches', 'routine', 'classes', 'chapters'].includes(adminTab)) {
       await officeTab({ head, bar, isAdmin, people, byId, batches, slots, bm, enrolls, csub });
+    } else if (adminTab === 'student') {
+      studentsTab({ head, bar, isAdmin, people, byId, batches, slots, bm, enrolls, searchBox, wireSearch, showX });
     } else if (adminTab === 'faculty') {
       const cur = facEdit && facEdit !== 'new' ? faculty.find((f) => f.id === facEdit) : null;
       const sel = cur ? cur.classes || [] : [];
@@ -1264,7 +1337,7 @@
         showX();
       });
     }
-    window.__admTab = (k) => { adminTab = k; adminQ = ''; facEdit = null; batchEdit = null; slotEdit = null; bvOne = null; bvRt = false; chClass = null; chSubj = null; dayOff = 0; gridCls = ''; gridTeacher = ''; adminScreen(); };
+    window.__admTab = (k) => { adminTab = k; adminQ = ''; facEdit = null; batchEdit = null; slotEdit = null; bvOne = null; bvRt = false; chClass = null; chSubj = null; stCls = null; stBatch = null; stOne = null; dayOff = 0; gridCls = ''; gridTeacher = ''; adminScreen(); };
     window.__adm = async (act, id) => {
       let err = null;
       if (act === 'apT') err = (await sb.from('profiles').update({ approved: true }).eq('id', id)).error;
@@ -1275,6 +1348,7 @@
       else if (act === 'fe') { facEdit = id; adminScreen(); return; }
       else if (act === 'fd') { if (!confirm(t('delFacConfirm'))) return; err = (await sb.from('faculty').delete().eq('id', id)).error; }
       if (err) { alert(err.message || t('err')); return; }
+      if (act === 'del' || act === 'mkA') stOne = null;
       adminScreen();
     };
   }
