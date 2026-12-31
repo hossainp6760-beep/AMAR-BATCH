@@ -718,6 +718,7 @@
       sb.from('attendance').select('status,class_id').eq('student_id', sid),
       levels.length ? sb.from('chapters').select('*').in('class_level', levels) : { data: [] },
       sb.from('chapter_ratings').select('*').eq('student_id', sid).order('created_at', { ascending: false })]);
+    const dbg = `batches=${(bs || []).length} lv=${levels.join(',')} ch=${(cq.data || []).length}${cq.error ? ' err=' + cq.error.message : ''}`;
     const now = new Date();
     const subs = Object.fromEntries((sq.data || []).map((s) => [s.homework_id, s]));
     const chm = {}; const loose = { hw: [], rec: [], ex: [] };
@@ -749,7 +750,7 @@
     const { data: cls } = cids.length ? await sb.from('classes').select('id,starts_at').in('id', cids) : { data: [] };
     const cd = Object.fromEntries((cls || []).map((c) => [c.id, new Date(c.starts_at)]));
     const att = (aq.data || []).map((a) => ({ status: a.status, when: cd[a.class_id] || new Date(0) })).sort((x, y) => x.when - y.when);
-    return { list: list_, att, loose, subjects: [...new Set([...subjSet, ...list_.map((o) => o.c.subject)])] };
+    return { dbg, list: list_, att, loose, subjects: [...new Set([...subjSet, ...list_.map((o) => o.c.subject)])] };
   }
 
   async function progressScreen(sidArg) {
@@ -792,7 +793,7 @@
       <div class="card"><b>${t('pgTrend')}</b><div style="display:flex;align-items:flex-end;height:130px;margin-top:10px;gap:4px">${bars}</div><div id="pgwi" class="muted" style="text-align:center;margin-top:8px;min-height:18px"></div></div>
       ${dots ? `<div class="card"><b>${t('pgAtt')}</b><div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap">${dots}</div></div>` : ''}
       ${rev.length ? `<div class="card"><b>${t('pgRestudy')}</b>${rev.slice(0, 8).map((r) => `<div class="row" style="margin-top:8px"><span style="color:${r.res === 'half' ? '#D97706' : '#C62828'}">●</span><div class="sp">${esc(r.topic)} <span class="muted">· ${esc(r.ch)}</span></div></div>`).join('')}</div>` : ''}
-      ${groups || `<div class="card muted">${t('pgNoData')}</div>`}</main>${tabs(tabOn)}`;
+      ${groups || `<div class="card muted">${t('pgNoData')}</div>`}${D.list.length ? '' : `<div class="muted" style="font-size:11px;text-align:center">${esc(D.dbg)}</div>`}</main>${tabs(tabOn)}`;
     window.__pgs = (i) => { pgSub = i === 0 ? '' : D.subjects[i - 1]; progressScreen(sidArg); };
     window.__pgw = (i) => { const el = document.getElementById('pgwi'); if (el) el.textContent = wv[i] == null ? dm(weeks[i]) + ' · ' + t('pgNoData') : dm(weeks[i]) + ' · ' + num(String(wv[i])) + '%'; };
   }
