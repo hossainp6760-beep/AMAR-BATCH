@@ -341,17 +341,31 @@
   const slotLines = (slots, b) => { const g = {}; slots.filter((x) => x.batch_id === b.id && (x.approved || b.status !== 'active')).forEach((x) => { const k = String(x.start_time).slice(0, 5); (g[k] = g[k] || []).push(+x.day); });
     const ks = Object.keys(g).sort(); return ks.length ? ks.map((k) => `${g[k].sort((p, q) => DAY_ORDER.indexOf(p) - DAY_ORDER.indexOf(q)).map(dayName).join(', ')} · ${fmtT(k)}`) : [t('noSlots')]; };
 
+  function teacherOpts(people, byId, b, v) {
+    const ids = (b && b.staff_ids) || [];
+    const teachers = people.filter((p) => p.role === 'teacher' && p.approved);
+    const own = teachers.filter((p) => ids.includes(p.id)), rest = teachers.filter((p) => !ids.includes(p.id));
+    const o1 = (p) => `<option value="${p.id}" ${v === p.id ? 'selected' : ''}>${esc(p.full_name)}${p.subject ? ' (' + esc(p.subject) + ')' : ''}</option>`;
+    return `<option value="">— ${t('btNone')} —</option>` + (v && !teachers.some((p) => p.id === v) && byId[v] ? o1(byId[v]) : '')
+      + (own.length ? `<optgroup label="${esc(t('btOwn'))}">${own.map(o1).join('')}</optgroup>` : '')
+      + (rest.length ? `<optgroup label="${esc(t('btOther'))}">${rest.map(o1).join('')}</optgroup>` : '');
+  }
+  // One day's teacher. Returns false if the user backed out of a clash.
+  async function pickClassTeacher(cl, staff, v) {
+    const hit = v ? await teacherBusy(cl, v) : null;
+    if (hit && !confirm(t('clashConfirm') + '\n' + hit.title)) return false;
+    const e = await setClassTeacher(cl.id, v, !(staff && staff.need_sub)); if (e) alert(e.message);
+    return true;
+  }
+
   // ---- One batch (admin / assistant) ----
   async function batchAdm(c, b) {
     const { head, bar, isAdmin, people, byId, enrolls, slots } = c;
     const ids = b.staff_ids || [];
     const teachers = people.filter((p) => p.role === 'teacher' && p.approved);
-    const mineT = teachers.filter((p) => ids.includes(p.id)), restT = teachers.filter((p) => !ids.includes(p.id));
+    const mineT = teachers.filter((p) => ids.includes(p.id));
     const asst = people.filter((p) => p.role === 'assistant' && ids.includes(p.id));
-    const o1 = (p, v) => `<option value="${p.id}" ${v === p.id ? 'selected' : ''}>${esc(p.full_name)}${p.subject ? ' (' + esc(p.subject) + ')' : ''}</option>`;
-    const opts = (v) => `<option value="">— ${t('btNone')} —</option>` + (v && !teachers.some((p) => p.id === v) && byId[v] ? o1(byId[v], v) : '')
-      + (mineT.length ? `<optgroup label="${esc(t('btOwn'))}">${mineT.map((p) => o1(p, v)).join('')}</optgroup>` : '')
-      + (restT.length ? `<optgroup label="${esc(t('btOther'))}">${restT.map((p) => o1(p, v)).join('')}</optgroup>` : '');
+    const opts = (v) => teacherOpts(people, byId, b, v);
     const { data: cls, error: ce } = await sb.from('classes').select('*').eq('batch_id', b.id).gte('starts_at', new Date(Date.now() - 36e5).toISOString()).lte('starts_at', new Date(Date.now() + 28 * 864e5).toISOString()).order('starts_at');
     const cids = (cls || []).map((x) => x.id);
     const { data: cs } = cids.length ? await sb.from('class_staff').select('*').in('class_id', cids) : { data: [] };
@@ -360,6 +374,8 @@
     const n = enrolls.filter((e) => e.batch_id === b.id && e.status === 'approved').length;
     const names = (l) => (l.length ? l.map((p) => esc(p.full_name)).join(', ') : '—');
     const dShort = (d) => new Intl.DateTimeFormat(lang === 'bn' ? 'bn-BD' : 'en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Dhaka' }).format(new Date(d));
+    const effT = (x) => (x.pending && !x.pending._delete && 'teacher_id' in x.pending ? x.pending.teacher_id : x.teacher_id) || '';
+    const allT = mySlots.every((x) => effT(x) === effT(mySlots[0])) ? (mySlots[0] ? effT(mySlots[0]) : '') : null;
     const slotRow = (x) => { const pv = x.pending && !x.pending._delete && 'teacher_id' in x.pending; const v = pv ? x.pending.teacher_id : x.teacher_id;
       return `<div class="btr"><div class="btd"><b>${dayName(x.day)}</b><div class="muted">${fmtT(x.start_time)}</div></div><select class="${v ? '' : 'btx'}" onchange="__bt('slot','${x.id}',this)">${opts(v)}</select></div>${!x.approved || x.pending ? `<div class="muted" style="font-size:12px">${t(x.approved ? 'changeReq' : 'stPending')}</div>` : ''}`; };
     const clRow2 = (cl) => { const x = sm[cl.id] || {}; const can = cl.status === 'cancelled';
@@ -370,22 +386,22 @@
         <div class="muted" style="margin-top:6px">${t('btTeachers')}: <b style="color:var(--ink)">${names(mineT)}</b></div><div class="muted">${t('btAssts')}: <b style="color:var(--ink)">${names(asst)}</b></div></div>
         <button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit" onclick="__o('bEdit','${b.id}')">${t('fEdit')}</button></div></div>
       ${teachers.length ? '' : `<div class="card" style="border-color:#F3B4B4;background:#FFF5F5">${t('btNoTeacher')}</div>`}
-      <div class="card"><b>${t('btRoutine')}</b><div class="muted" style="font-size:13px">${t('btRoutineH')}</div>${mySlots.map(slotRow).join('') || `<div class="muted">${t('noSlots')}</div>`}
+      <div class="card"><b>${t('btRoutine')}</b><div class="muted" style="font-size:13px">${t('btRoutineH')}</div>${mySlots.length > 1 ? `<div class="btr"><div class="btd"><b>${t('btAll')}</b></div><select onchange="__bt('all','',this)">${allT === null ? `<option value="" selected>${t('btMixed')}</option>` + opts('').replace(/<option value="">.*?<\/option>/, '') : opts(allT)}</select></div>` : ''}${mySlots.map(slotRow).join('') || `<div class="muted">${t('noSlots')}</div>`}
         <button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit;margin-top:10px" onclick="__o('rtB','${b.id}')">${t('bgEditSched')}</button></div>
       <div class="card"><b>${t('btDates')}</b><div class="muted" style="font-size:13px">${t('btDatesH')}</div>${ce ? esc(ce.message) : (cls || []).map(clRow2).join('') || `<div class="muted" style="margin-top:8px">${t('btNoDates')}</div>`}</div>${isAdmin ? `<button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit;padding:12px 18px;margin:4px 0 16px" onclick="__o('bDel','${b.id}')">${t('bdDel')}</button>` : ''}</main>${tabs('admin')}`;
     window.__bt = async (kind, id, el) => {
       const v = el.value || null; const y = window.scrollY; let e = null; el.disabled = true;
-      if (kind === 'cls') { const cl = cls.find((x) => x.id === id); const x = sm[id] || {};
-        const hit = v ? await teacherBusy(cl, v) : null;
-        if (hit && !confirm(t('clashConfirm') + '\n' + hit.title)) { el.value = x.teacher_id || ''; el.disabled = false; return; }
-        e = await setClassTeacher(id, v, !x.need_sub);
-      } else { const x = slots.find((z) => z.id === id); const oldT = x.teacher_id, wasOk = x.approved;
-        const cl = v ? slotClash(slots, { ...x, teacher_id: v }, id) : [];
-        if (cl.length && !confirm(t('clashConfirm') + '\n' + cl.map((o) => dayName(o.day) + ' ' + fmtT(o.start_time)).join(', '))) { el.value = x.teacher_id || ''; el.disabled = false; return; }
-        if (isAdmin || !x.approved) { const p = x.pending ? { ...x.pending } : null; if (p) delete p.teacher_id;
-          e = (await sb.from('batch_slots').update({ teacher_id: v, pending: p && Object.keys(p).length ? p : null }).eq('id', id)).error;
-          if (!e && wasOk) e = await followSlotTeacher(id, oldT, v); }
-        else e = (await sb.from('batch_slots').update({ pending: { ...(x.pending || {}), teacher_id: v } }).eq('id', id)).error;
+      if (kind === 'cls') { await pickClassTeacher(cls.find((x) => x.id === id), sm[id], v); }
+      else {
+        const todo = kind === 'all' ? mySlots.filter((x) => effT(x) !== (v || '')) : mySlots.filter((x) => x.id === id);
+        const cl = v ? todo.flatMap((x) => slotClash(slots, { ...x, teacher_id: v }, x.id)) : [];
+        const go = !cl.length || confirm(t('clashConfirm') + '\n' + cl.map((o) => dayName(o.day) + ' ' + fmtT(o.start_time)).join(', '));
+        if (go) for (const x of todo) { const oldT = x.teacher_id, wasOk = x.approved;
+          if (isAdmin || !wasOk) { const p = x.pending ? { ...x.pending } : null; if (p) delete p.teacher_id;
+            e = (await sb.from('batch_slots').update({ teacher_id: v, pending: p && Object.keys(p).length ? p : null }).eq('id', x.id)).error;
+            if (!e && wasOk) e = await followSlotTeacher(x.id, oldT, v); }
+          else e = (await sb.from('batch_slots').update({ pending: { ...(x.pending || {}), teacher_id: v } }).eq('id', x.id)).error;
+          if (e) break; }
       }
       if (e) alert(e.message);
       await adminScreen(); window.scrollTo(0, y);
@@ -586,9 +602,11 @@
     const list = (cls || []).filter((cl) => { const b = bm[cl.batch_id]; return (!gridCls || (b && (b.class_level || 'common') === gridCls)) && (!gridTeacher || (sm[cl.id] && sm[cl.id].teacher_id === gridTeacher)); }).map((cl) => {
       const x = sm[cl.id] || {}, b = bm[cl.batch_id], can = cl.status === 'cancelled', tc = byId[x.teacher_id];
       return `<div class="card bvc" style="${can ? 'opacity:.6' : ''}" onclick="__o('openB','${cl.batch_id}')"><div class="row"><div class="sp"><b style="font-size:17px">${tm(cl.starts_at)}</b> · ${esc(b ? b.subject || b.name : cl.title)}${b ? ' · ' + (b.class_level ? clsName(b.class_level) : t('commonCourse')) : ''}
-        <div style="margin-top:4px">${can ? pill('p-bad', 'cancelledW') : (tc ? `<span class="muted">${esc(tc.full_name)}</span>` : pill('p-bad', 'btMissing'))}${!cl.slot_id ? ' ' + pill('p-warn', 'extraCls') : ''}${x.need_sub ? ' ' + pill('p-warn', 'needSub') : ''}${tc && x.sub_confirmed === false ? ' ' + pill('p-warn', 'subUnconfirmed') : ''}</div>
+        <div style="margin-top:4px">${can ? pill('p-bad', 'cancelledW') : ''}${!cl.slot_id ? ' ' + pill('p-warn', 'extraCls') : ''}${x.need_sub ? ' ' + pill('p-warn', 'needSub') : ''}${tc && x.sub_confirmed === false ? ' ' + pill('p-warn', 'subUnconfirmed') : ''}</div>
         ${x.need_sub && x.leave_reason ? `<div class="muted">${t('leaveWhy')}: ${esc(x.leave_reason)}</div>` : ''}</div><span class="muted" style="font-size:20px">›</span></div>
+        ${can ? '' : `<select class="${x.teacher_id ? '' : 'btx'}" style="margin-top:10px" onclick="event.stopPropagation()" onchange="__dt('${cl.id}',this)">${teacherOpts(people, byId, b, x.teacher_id)}</select>`}
         <div style="display:flex;gap:8px;margin-top:10px">${can ? b2('p-blue', 'rx', cl.id, 'restore') : `<a class="pill p-ok" style="text-decoration:none" onclick="event.stopPropagation()" href="#/live/${cl.id}">${t('lvOpen')}</a>` + b2('p-bad', 'cx', cl.id, 'cancelClass')}</div></div>`; }).join('');
+    window.__dt = async (id, sel) => { sel.disabled = true; const y = window.scrollY; await pickClassTeacher(cls.find((x) => x.id === id), sm[id], sel.value || null); const x = document.getElementById('dayst'), l = x ? x.scrollLeft : 0; await dayTab(c); if (document.getElementById('dayst')) document.getElementById('dayst').scrollLeft = l; window.scrollTo(0, y); };
     const el = document.getElementById('dayl'); if (el) el.innerHTML = error ? esc(error.message) : list || `<div class="muted" style="margin-bottom:12px">${t('dNone')}</div>`;
   }
 
