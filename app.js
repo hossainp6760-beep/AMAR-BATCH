@@ -119,11 +119,11 @@
     const sm = Object.fromEntries((subs.data || []).map((s) => [s.homework_id, s]));
     const { data: myEn } = await sb.from('enrollments').select('batch_id,status').eq('student_id', me.id);
     const hasBatch = !!(myEn && myEn.some((e) => e.status === 'approved'));
-    const rowsHtml = await homeRows();
+    const rowsHtml = await homeRows(), fds = await openDues(me.id), fLate = fds.some(dLate);
     const pend = (hw.data || []).filter((h) => !sm[h.id] && new Date(h.due_at) > new Date()).slice(0, 3);
-    $app.innerHTML = top(`${t('hello')}, ${me.full_name}`, me.role === 'teacher' ? (me.subject || '') : [me.student_code, me.class_level ? (me.class_level === 'admission' ? t('admissionOpt') : t('classWord') + ' ' + num(me.class_level)) : ''].filter(Boolean).join(' · '), null, avatar(me, 52, true)) + `<main>
+    $app.innerHTML = top(`${t('hello')}, ${me.full_name}`, me.role === 'teacher' ? (me.subject || '') : [me.student_code, me.class_level ? (me.class_level === 'admission' ? t('admissionOpt') : t('classWord') + ' ' + num(me.class_level)) : ''].filter(Boolean).join(' · '), null, avatar(me, 52, true)).replace(fLate ? esc(me.student_code || '') : '', (x) => (fLate ? idTag(me.student_code, true) : x)) + `<main>
       ${hasBatch ? '' : `<a href="#/findbatch" class="card" style="text-decoration:none;color:inherit;background:var(--soft);border-color:#D9D9DD"><b style="color:var(--blue)">${t('joinPrompt')} ›</b></a>`}
-      ${me.fee_due ? `<div class="card" style="background:#FDF0DC;border-color:#F3D9A8"><b style="color:#7A3A06">${t('feeDue')}</b></div>` : ''}
+      ${feeCard(fds)}
       ${(ex.data || []).length ? `<a href="#/batches" class="card" style="display:block;text-decoration:none;color:inherit;background:#FDF0DC;border-color:#F3D9A8;margin-bottom:10px"><b style="color:#7A3A06">${t('newExtra')} ›</b>${ex.data.slice(0, 2).map((c) => `<div class="muted">${esc(c.title)} · ${dayT(c.starts_at)} ${hm(c.starts_at)}</div>`).join('')}</a>` : ''}
       ${heroHtml(cl.data || [], (nx.data || [])[0])}
       <div class="quick"><a href="#/hw" class="card"><div class="qn">${num(pend.length)}</div><div class="muted">${t('pendHw')}</div></a><a href="#/progress" class="card"><div class="qn">📈</div><div class="muted">${t('pgT')}</div></a></div>
@@ -1049,7 +1049,7 @@
     const back = staff ? 'hws' : 'home'; const tabOn = staff ? 'hws' : 'progress';
     $app.innerHTML = top(t('pgT'), '', staff ? back : null) + `<main>${t('loading')}</main>${tabs(tabOn)}`;
     let sid = sidArg || me.id, stu = me;
-    if (me.role === 'parent') { const { data: k } = await sb.from('profiles').select('*').eq('parent_of', me.id).maybeSingle(); if (!k) { $app.innerHTML = top(t('pgT'), '') + `<main><div class="card muted">${t('pgNoData')}</div></main>${tabs(tabOn)}`; return; } sid = k.id; stu = k; }
+    if (me.role === 'parent') { const { data: k } = await sb.from('profiles').select('*').eq('id', me.parent_of || me.id).neq('role', 'parent').maybeSingle(); if (!k) { $app.innerHTML = top(t('pgT'), '') + `<main><div class="card muted">${t('pgNoData')}</div></main>${tabs(tabOn)}`; return; } sid = k.id; stu = k; }
     else if (staff && sidArg) { const { data: p } = await sb.from('profiles').select('*').eq('id', sidArg).maybeSingle(); if (p) stu = p; }
     const D = await pgLoad(sid, stu);
     if (pgSub && !D.subjects.includes(pgSub)) pgSub = '';
@@ -1079,7 +1079,8 @@
     const link = (o) => `#/pchap/${sid}/${o.c.id}`;
     const row = (o) => `<a href="${link(o)}" class="row" style="text-decoration:none;color:inherit;padding:12px 0;border-top:1px solid var(--line)"><div class="sp"><b>${esc(o.c.name)}</b>${o.tr ? `<div class="muted" style="font-size:11px">${t('rpTeacher')}</div>` : ''}</div>${o.disp != null ? `<b style="color:${lvCol(o.disp)}">${num(String(o.disp))}%</b>` : ''} ${lvPill(o.disp)} <span class="muted">›</span></a>`;
     const groups = (pgSub ? [pgSub] : D.subjects).map((s) => { const rs = L.filter((o) => o.c.subject === s); return rs.length ? `<div class="card"><b style="font-size:16px">${esc(s)}</b><div style="margin-top:6px">${rs.map(row).join('')}</div></div>` : ''; }).join('');
-    $app.innerHTML = top(stu.full_name || t('pgT'), stu.student_code || '', staff ? back : null) + `<main>
+    const fds = me.role === 'parent' ? await openDues(sid) : [], fLate = fds.some(dLate);
+    $app.innerHTML = top(stu.full_name || t('pgT'), stu.student_code || '', staff ? back : null).replace(fLate ? esc(stu.student_code || '') : '', (x) => (fLate ? idTag(stu.student_code, true) : x)) + `<main>${feeCard(fds)}
       ${D.subjects.length > 1 ? `<div style="display:flex;gap:8px;overflow-x:auto">${chips}</div>` : ''}
       <div class="card"><div style="font-size:18px;font-weight:800;text-align:center;margin-bottom:12px">${sentence}</div><div style="display:flex;gap:6px">${tile(t('pgHw'), hwA)}${tile(t('pgRec'), recA)}${tile(t('pgAtt'), [], attPct)}</div></div>
       <div class="card"><b>${t('pgTrend')}</b><div style="display:flex;align-items:flex-end;height:130px;margin-top:10px;gap:4px">${bars}</div><div id="pgwi" class="muted" style="text-align:center;margin-top:8px;min-height:18px"></div></div>
@@ -1095,7 +1096,7 @@
     const backTo = staff ? 'progress/' + sid : 'progress'; const tabOn = staff ? 'hws' : 'progress';
     $app.innerHTML = top(t('pgT'), '', backTo) + `<main>${t('loading')}</main>${tabs(tabOn)}`;
     let stu = me;
-    if (me.role === 'parent') { const { data: k } = await sb.from('profiles').select('*').eq('parent_of', me.id).maybeSingle(); if (k) { sid = k.id; stu = k; } }
+    if (me.role === 'parent') { const { data: k } = await sb.from('profiles').select('*').eq('id', me.parent_of || me.id).neq('role', 'parent').maybeSingle(); if (k) { sid = k.id; stu = k; } }
     else if (staff) { const { data: p } = await sb.from('profiles').select('*').eq('id', sid).maybeSingle(); if (p) stu = p; }
     const D = await pgLoad(sid, stu);
     const o = D.list.find((x) => x.c.id === chId); if (!o) { location.hash = '#/' + backTo; return; }
@@ -1156,8 +1157,128 @@
   }
 
 
-  const rpcMsg = (e) => { const k = ['NOT_ALLOWED', 'NAME_NEEDED', 'PHONE_BAD', 'PHONE_TAKEN', 'PW_SHORT'].find((x) => (e.message || '').includes(x)); return k ? t({ NOT_ALLOWED: 'peNo', NAME_NEEDED: 'nameNeed', PHONE_BAD: 'phoneBad', PHONE_TAKEN: 'peTaken', PW_SHORT: 'pwShort' }[k]) : e.message || t('err'); };
-  let stEdit = false, stNew = false;
+  const rpcMsg = (e) => { const k = ['NOT_ALLOWED', 'NAME_NEEDED', 'PHONE_BAD', 'PHONE_TAKEN', 'PW_SHORT', 'TRX_BAD', 'TRX_USED', 'ALREADY_PAID', 'AMOUNT_BAD', 'METHOD_BAD'].find((x) => (e.message || '').includes(x)); return k ? t({ NOT_ALLOWED: 'peNo', NAME_NEEDED: 'nameNeed', PHONE_BAD: 'phoneBad', PHONE_TAKEN: 'peTaken', PW_SHORT: 'pwShort', TRX_BAD: 'feTrxBad', TRX_USED: 'feTrxUsed', ALREADY_PAID: 'feAlready', AMOUNT_BAD: 'feAmtBad', METHOD_BAD: 'feMethBad' }[k]) : e.message || t('err'); };
+  let stEdit = false, stNew = false, feMon = null, feCls = null, feB = null, feAll = false;
+  // ================= Fees =================
+  const dhToday = () => new Date(Date.now() + 6 * 36e5).toISOString().slice(0, 10);
+  const monName = (m) => new Intl.DateTimeFormat(lang === 'bn' ? 'bn-BD' : 'en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(m + 'T00:00:00Z'));
+  const dayMon = (d) => new Intl.DateTimeFormat(lang === 'bn' ? 'bn-BD' : 'en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' }).format(new Date(d + 'T00:00:00Z'));
+  const tk = (n) => '৳' + num(String(n));
+  const dLeft = (d) => d.amount - d.paid;
+  const dLate = (d) => !d.settled && !(d.paid + d.pending >= d.amount) && dhToday() > d.due_on;
+  const dPill = (d) => (d.settled ? (d.amount === 0 ? pill('p-ok', 'feWaived') : pill('p-ok', 'fePaid')) : d.pending ? pill('p-warn', 'feCheck') : dLate(d) ? pill('p-bad', 'feLate') : pill('p-warn', 'feDuePill'));
+  const idTag = (code, late) => (late ? `<span class="idred">${esc(code || '')}</span>` : esc(code || ''));
+  const METH = { bkash: 'feBkash', nagad: 'feNagad', cash: 'feCash' };
+  const openDues = async (sid) => { if (!sid) return []; const { data } = await sb.from('dues').select('*').eq('student_id', sid).eq('settled', false).order('month'); return data || []; };
+  function feeCard(ds) {
+    if (!ds.length) return '';
+    const late = ds.some(dLate), todo = ds.filter((d) => d.paid + d.pending < d.amount), sum = todo.reduce((a, d) => a + dLeft(d) - d.pending, 0);
+    if (!todo.length) return `<a href="#/fee" class="card" style="display:block;text-decoration:none;background:#FDF0DC;border-color:#F3D9A8"><b style="color:#7A3A06">${t('feChecking')} ›</b></a>`;
+    const by = todo.map((d) => d.due_on).sort()[0];
+    return `<a href="#/fee" class="card" style="display:block;text-decoration:none;${late ? 'background:#E5484D;border-color:#E5484D;color:#fff' : 'background:#FDF0DC;border-color:#F3D9A8;color:#7A3A06'}"><b style="font-size:17px">${t(late ? 'feLateT' : 'feDueT')}: ${tk(sum)} ›</b><div style="font-size:14px;margin-top:4px">${late ? t('feLateH') : t('feBy').replace('{d}', dayMon(by))}</div></a>`;
+  }
+  async function feeScreen() {
+    if (!['student', 'parent'].includes(me.role)) { location.hash = '#/home'; return; }
+    const back = me.role === 'parent' ? 'progress' : 'home', on = me.role === 'parent' ? 'progress' : 'home';
+    $app.innerHTML = top(t('feT'), '', back) + `<main>${t('loading')}</main>${tabs(on)}`;
+    const sid = await kidId();
+    const [dq, pq, fq] = await Promise.all([sb.from('dues').select('*').eq('student_id', sid).order('month', { ascending: false }).limit(60), sb.from('payments').select('*').eq('student_id', sid).order('created_at', { ascending: false }).limit(60), sb.from('fee_settings').select('*').eq('id', 1).maybeSingle()]);
+    const ds = dq.data || [], fs = fq.data || {};
+    const bids = [...new Set(ds.map((d) => d.batch_id))]; const { data: bs } = bids.length ? await sb.from('batches').select('*').in('id', bids) : { data: [] };
+    const bm = Object.fromEntries((bs || []).map((b) => [b.id, b])), nm = (d) => (bm[d.batch_id] ? bm[d.batch_id].subject || bm[d.batch_id].name : '—');
+    const todo = ds.filter((d) => !d.settled && !d.pending).reverse(), rest = ds.filter((d) => !todo.includes(d));
+    const nums = [['bkash', fs.bkash], ['nagad', fs.nagad]].filter((x) => x[1]);
+    let meth = nums.length ? nums[0][0] : '';
+    const rej = (pq.data || []).find((p) => p.status === 'rejected' && todo.some((d) => d.id === p.due_id));
+    $app.innerHTML = top(t('feT'), '', back) + `<main>
+      ${rej ? `<div class="card" style="background:#FDE8E6;border-color:#F3B4B4;color:#B42318"><b>${t('feRej')}</b> ${rej.trx ? 'TrxID: ' + esc(rej.trx) : ''}</div>` : ''}
+      ${todo.length ? `<div class="card"><b style="font-size:17px">${t('feWhich')}</b>${todo.map((d) => `<label class="row" style="padding:12px 0;border-top:1px solid #EEE;margin:8px 0 0;color:var(--ink);cursor:pointer"><input type="checkbox" class="fed" value="${d.id}" data-a="${dLeft(d)}" checked style="width:22px;height:22px;flex:none"><div class="sp"><b>${esc(nm(d))}</b><div class="muted">${monName(d.month)}</div></div><div style="text-align:right"><b>${tk(dLeft(d))}</b><div>${dPill(d)}</div></div></label>`).join('')}
+        <div class="row" style="border-top:2px solid #111;padding-top:12px;margin-top:4px"><b class="sp">${t('feSum')}</b><b id="fesum" style="font-size:22px"></b></div></div>
+      ${nums.length ? `<div class="card"><b>${t('feStep1')}</b><div id="fenum"></div></div>
+      <div class="card"><b>${t('feStep2')}</b><label>TrxID</label><input id="fetrx" autocapitalize="characters" autocomplete="off" placeholder="${esc(t('feTrxPh'))}"><label>${t('feSender')}</label><input id="fesnd" type="tel" inputmode="numeric" placeholder="${esc(t('phonePh'))}"><div class="err" id="feerr"></div><button class="btn" id="fego" style="margin-top:10px">${t('feSend')}</button></div>` : `<div class="card muted">${t('feNoNum')}</div>`}` : `<div class="card" style="text-align:center"><b>✓ ${t(ds.some((d) => d.pending) ? 'feChecking' : 'feNone')}</b></div>`}
+      ${rest.length ? `<div class="card"><b>${t('feHist')}</b>${rest.map((d) => `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;margin-top:8px"><div class="sp"><b>${esc(nm(d))}</b><div class="muted">${monName(d.month)}</div></div><div style="text-align:right"><b>${tk(d.amount)}</b><div>${dPill(d)}</div></div></div>`).join('')}</div>` : ''}</main>${tabs(on)}`;
+    if (!todo.length || !nums.length) { return; }
+    const pick = () => [...document.querySelectorAll('.fed')].filter((x) => x.checked);
+    const sum = () => { document.getElementById('fesum').textContent = tk(pick().reduce((a, x) => a + +x.dataset.a, 0)); };
+    const drawN = () => { const n = nums.find((x) => x[0] === meth)[1];
+      document.getElementById('fenum').innerHTML = `<div style="display:flex;gap:8px;margin:10px 0">${nums.map((x) => `<button class="dchip ${x[0] === meth ? 'on' : ''}" onclick="__fm('${x[0]}')">${t(METH[x[0]])}</button>`).join('')}</div><div class="row"><b class="sp" style="font-size:22px;letter-spacing:.5px">${esc(n)}</b><button class="pill p-blue" id="fecp" style="border:0;cursor:pointer;font-family:inherit;padding:9px 14px" onclick="__fm('cp')">${t('adCopy')}</button></div><div class="muted" style="margin-top:6px">${t('feSendM')}</div>`; };
+    window.__fm = async (k) => { if (k !== 'cp') { meth = k; return drawN(); } const n = nums.find((x) => x[0] === meth)[1]; try { await navigator.clipboard.writeText(n); document.getElementById('fecp').textContent = '✓'; } catch (e) { prompt(t('adCopy'), n); } };
+    document.querySelectorAll('.fed').forEach((x) => { x.onchange = sum; }); sum(); drawN();
+    document.getElementById('fego').onclick = async () => {
+      const err = document.getElementById('feerr'), btn = document.getElementById('fego'), ids = pick().map((x) => x.value); err.textContent = '';
+      if (!ids.length) { err.textContent = t('feWhich'); return; }
+      btn.disabled = true; const { error } = await sb.rpc('submit_payment', { due_ids: ids, p_method: meth, p_trx: document.getElementById('fetrx').value, p_sender: document.getElementById('fesnd').value });
+      if (error) { btn.disabled = false; err.textContent = rpcMsg(error); return; }
+      alert(t('feSent')); feeScreen(); window.scrollTo(0, 0);
+    };
+  }
+  // ---- Admin / assistant: Fees tab ----
+  async function feesTab(c) {
+    const { head, bar, isAdmin, byId, batches, slots, bm } = c;
+    const cur = dhToday().slice(0, 7) + '-01'; if (!feMon) feMon = cur;
+    const shell = (b) => { $app.innerHTML = head() + `<main>${bar}${b}</main>${tabs('admin')}`; };
+    shell(t('loading')); if (feMon === cur) await sb.rpc('gen_dues');
+    const [dq, pq, fq] = await Promise.all([fetchAll(() => sb.from('dues').select('*').eq('month', feMon).order('id')), sb.from('payments').select('*, dues(month,batch_id)').eq('status', 'pending').order('created_at').limit(300), sb.from('fee_settings').select('*').eq('id', 1).maybeSingle()]);
+    if (adminTab !== 'fees') return;
+    if (dq.error) return shell(`<div class="card">${esc(dq.error.message)}</div>`);
+    const ds = (dq.data || []).filter((d) => byId[d.student_id]), fs = fq.data || {};
+    const lvl = (b) => (b && b.class_level) || 'common', nm = (id) => (bm[id] ? bm[id].subject || bm[id].name : '—');
+    const move = (n) => { const d = new Date(feMon + 'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 10); };
+    window.__fe = async (act, v) => {
+      let r = null;
+      if (act === 'mon') { const m = move(+v); if (m > cur) return; feMon = m; }
+      else if (act === 'cls') { feCls = v || null; feB = null; feAll = false; window.scrollTo(0, 0); }
+      else if (act === 'b') feB = v || null;
+      else if (act === 'all') feAll = !!v;
+      else if (act === 'stu') { adminTab = 'student'; adminQ = ''; stCls = (byId[v] && byId[v].class_level) || null; stBatch = null; stNew = false; stEdit = false; stOne = v; window.scrollTo(0, 0); return adminScreen(); }
+      else if (act === 'ok' || act === 'no') { if (act === 'no' && !confirm(t('feNoQ'))) return; r = await sb.rpc('staff_decide_payment', { p_ref: v, ok: act === 'ok' }); }
+      else if (act === 'set') { const g = (x) => document.getElementById(x).value.replace(/\D/g, ''); const ok = (x) => !x || /^01\d{9}$/.test(x); if (!ok(g('febk')) || !ok(g('fenk'))) { alert(t('phoneBad')); return; }
+        r = await sb.from('fee_settings').update({ bkash: g('febk') || null, nagad: g('fenk') || null }).eq('id', 1); if (!r.error) alert('✓ ' + t('dySaved')); }
+      if (r && r.error) alert(rpcMsg(r.error));
+      return r ? adminScreen() : feesTab(c);
+    };
+    const monBar = `<div class="card row" style="padding:10px"><button class="pill p-blue" style="border:0;font-size:20px;padding:6px 16px;cursor:pointer" onclick="__fe('mon','-1')">‹</button><b class="sp" style="text-align:center;font-size:17px">${monName(feMon)}</b><button class="pill p-blue" style="border:0;font-size:20px;padding:6px 16px;cursor:pointer;${feMon === cur ? 'opacity:.3' : ''}" onclick="__fe('mon','1')">›</button></div>`;
+    const tot = (l) => { const a = l.reduce((x, d) => x + d.amount, 0), p = l.reduce((x, d) => x + Math.min(d.paid, d.amount), 0); return `<div class="card"><div class="row"><div class="sp"><div class="muted">${t('feGot')}</div><b style="font-size:22px;color:var(--ok)">${tk(p)}</b></div><div class="sp"><div class="muted">${t('feLeft')}</div><b style="font-size:22px;color:#B42318">${tk(a - p)}</b></div></div></div>`; };
+    if (!feCls) {
+      const g = {}; (pq.data || []).forEach((p) => { (g[p.ref] = g[p.ref] || []).push(p); });
+      const pend = Object.values(g).map((l) => { const p = l[0], st = byId[p.student_id]; return `<div class="card" style="border-color:#F3D9A8"><div class="row"><div class="sp"><b>${esc(st ? st.full_name : '—')}</b><div class="muted">${esc(st ? st.student_code || '' : '')}</div></div><b style="font-size:20px">${tk(l.reduce((a, x) => a + x.amount, 0))}</b></div>
+        <div class="muted" style="margin-top:6px">${l.map((x) => (x.dues ? esc(nm(x.dues.batch_id)) + ' · ' + monName(x.dues.month) : '')).join('<br>')}</div><div style="margin-top:6px">${t(METH[p.method])} · TrxID: <b>${esc(p.trx || '')}</b>${p.sender ? '<br>' + t('feFrom') + ': ' + esc(p.sender) : ''}</div>
+        <div style="display:flex;gap:8px;margin-top:10px"><button class="btn" style="flex:1;height:44px;background:var(--ok)" onclick="__fe('ok','${p.ref}')">${t('feOk')}</button><button class="btn" style="flex:none;width:110px;height:44px;background:#FDE8E6;color:#B42318" onclick="__fe('no','${p.ref}')">${t('feNo')}</button></div></div>`; }).join('');
+      const noFee = batches.filter((b) => b.status === 'active' && !b.fee);
+      return shell(`${pend ? `<h3 style="margin:4px 0 0">${t('feVerify')} (${num(Object.keys(g).length)})</h3><div class="muted">${t('feVerifyH')}</div>${pend}` : ''}${monBar}${tot(ds)}
+        <div class="bvg">${[...ADM_KEYS, 'common'].map((k) => { const l = ds.filter((d) => lvl(bm[d.batch_id]) === k); const n = new Set(l.filter((d) => !d.settled).map((d) => d.student_id)).size; return `<div class="bvt" onclick="__fe('cls','${k}')"><div class="bvn">${/^\d+$/.test(k) ? num(k) : lvlName(k)}</div><div class="muted" style="${n ? 'color:#B42318;font-weight:700' : ''}">${n ? num(n) + ' ' + t('feNleft') : l.length ? '✓ ' + t('feAllPaid') : '—'}</div></div>`; }).join('')}</div>
+        ${noFee.length ? `<div class="card" style="background:#FDF0DC;border-color:#F3D9A8"><b>${t('feNoFee')}</b>${noFee.map((b) => `<div class="row" style="margin-top:8px"><div class="sp">${esc(lvlName(lvl(b)) + ' · ' + (b.subject || b.name))}</div></div>`).join('')}</div>` : ''}
+        ${isAdmin ? `<div class="card"><b>${t('feSet')}</b><div class="muted" style="font-size:13px">${t('feSetH')}</div><label>${t('feBkash')}</label><input id="febk" type="tel" inputmode="numeric" placeholder="${esc(t('phonePh'))}" value="${esc(fs.bkash || '')}"><label>${t('feNagad')}</label><input id="fenk" type="tel" inputmode="numeric" placeholder="${esc(t('phonePh'))}" value="${esc(fs.nagad || '')}"><button class="btn" style="margin-top:12px" onclick="__fe('set')">${t('fSave')}</button></div>` : ''}`);
+    }
+    const inC = ds.filter((d) => lvl(bm[d.batch_id]) === feCls), bs = batches.filter((b) => inC.some((d) => d.batch_id === b.id));
+    if (feB && !bs.some((b) => b.id === feB)) feB = null;
+    const l0 = inC.filter((d) => !feB || d.batch_id === feB), l = l0.filter((d) => feAll || !d.settled).sort((a, b) => (dLate(b) - dLate(a)) || byId[a.student_id].full_name.localeCompare(byId[b.student_id].full_name, 'bn'));
+    const chip = (on, act, id, txt) => `<button class="dchip ${on ? 'on' : ''}" style="flex:none;white-space:nowrap" onclick="__fe('${act}','${id}')">${txt}</button>`;
+    shell(`<div class="bvcr"><a onclick="__fe('cls','')">${t('feTab')}</a> › <b>${lvlName(feCls)}</b></div>${monBar}${bs.length ? `<div class="dayst">${chip(!feB, 'b', '', t('pgAll'))}${bs.map((b) => chip(feB === b.id, 'b', b.id, esc(`${b.subject || b.name} · ${slotLines(slots, b)[0]}`))).join('')}</div>` : ''}${tot(l0)}
+      <div style="display:flex;gap:8px">${chip(!feAll, 'all', '', t('feDuePill') + ' · ' + num(l0.filter((d) => !d.settled).length))}${chip(feAll, 'all', '1', t('pgAll') + ' · ' + num(l0.length))}</div>
+      ${l.length ? `<div class="card" style="padding-top:4px">${l.map((d) => { const p = byId[d.student_id]; return `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;cursor:pointer" onclick="__fe('stu','${p.id}')"><div class="sp" style="min-width:0"><b>${esc(p.full_name)}</b><div class="muted">${idTag(p.student_code, dLate(d))} · ${esc(nm(d.batch_id))}</div></div><div style="text-align:right"><b>${tk(d.settled ? d.amount : dLeft(d))}</b><div>${dPill(d)}</div></div></div>`; }).join('')}</div>` : `<div class="card muted">${t(l0.length ? 'feAllPaid' : 'feNoDue')}</div>`}`);
+  }
+  // Fee block on a student's page (office)
+  function stuFee(c, p) {
+    const { isAdmin, bm } = c, l = (c.dues || []).filter((d) => d.student_id === p.id).sort((a, b) => (a.month < b.month ? -1 : 1));
+    const nm = (d) => (bm[d.batch_id] ? bm[d.batch_id].subject || bm[d.batch_id].name : '—'), sum = l.reduce((a, d) => a + dLeft(d) - d.pending, 0);
+    const msg = `${t('feRem1').replace('{n}', p.full_name)}\n${l.map((d) => `${nm(d)} · ${monName(d.month)}: ${tk(dLeft(d))}`).join('\n')}\n${t('feSum')}: ${tk(sum)}\n\n${t('feRem2')}\n${location.origin}`;
+    window.__sf = async (act, id) => {
+      let r; const g = (x) => document.getElementById(x).value;
+      if (act === 'm') { document.getElementById('sftw').style.display = g('sfm') === 'cash' ? 'none' : 'block'; return; }
+      if (act === 'take') { if (!confirm(`${p.full_name}\n${tk(+g('sfa') || 0)} · ${t(METH[g('sfm')])}\n${t('feTakeQ')}`)) return; r = await sb.rpc('staff_take_payment', { sid: p.id, p_method: g('sfm'), p_trx: g('sft'), p_amount: Math.round(+g('sfa')) || 0 }); }
+      else if (act === 'due') { const d = l.find((x) => x.id === id); const v = prompt(`${nm(d)} · ${monName(d.month)}\n${t('feSetDue')}`, String(d.amount)); if (v === null || !/^\d+$/.test(v.trim())) return; r = await sb.rpc('admin_set_due', { did: id, new_amount: +v }); }
+      else if (act === 'undo') { if (!confirm(t('feUndoQ'))) return; r = await sb.rpc('staff_decide_payment', { p_ref: id, ok: false }); }
+      if (r.error) { alert(rpcMsg(r.error)); return; } adminScreen();
+    };
+    const hist = async () => { const { data } = await sb.from('payments').select('*, dues(month,batch_id)').eq('student_id', p.id).eq('status', 'approved').order('created_at', { ascending: false }).limit(30); const el = document.getElementById('sfh'); if (!el || !data || !data.length) return;
+      const g = {}; data.forEach((x) => { (g[x.ref] = g[x.ref] || []).push(x); });
+      el.innerHTML = `<b style="display:block;margin-top:16px">${t('feHist')}</b>` + Object.values(g).slice(0, 12).map((a) => `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;margin-top:6px"><div class="sp"><b>${tk(a.reduce((x, y) => x + y.amount, 0))}</b> · ${t(METH[a[0].method])}<div class="muted">${dm(a[0].created_at)} · ${a.map((x) => (x.dues ? esc(nm(x.dues)) + ' (' + monName(x.dues.month) + ')' : '')).join(', ')}${a[0].trx ? '<br>TrxID: ' + esc(a[0].trx) : ''}</div></div>${isAdmin ? `<button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit" onclick="__sf('undo','${a[0].ref}')">${t('feNo')}</button>` : ''}</div>`).join(''); };
+    setTimeout(hist, 0);
+    return `<div class="card"><b>${t('feTab')}</b>${l.length ? l.map((d) => `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;margin-top:6px"><div class="sp"><b>${esc(nm(d))}</b><div class="muted">${monName(d.month)}</div></div><div style="text-align:right"><b>${tk(dLeft(d))}</b><div>${dPill(d)}</div></div>${isAdmin && !d.pending ? `<button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit" onclick="__sf('due','${d.id}')">✎</button>` : ''}</div>`).join('')
+      + (sum > 0 ? `<label>${t('feTake')}</label><div style="display:flex;gap:8px"><input id="sfa" type="number" inputmode="numeric" value="${sum}" style="flex:1"><select id="sfm" style="flex:1" onchange="__sf('m')">${['cash', 'bkash', 'nagad'].map((k) => `<option value="${k}">${t(METH[k])}</option>`).join('')}</select></div><div id="sftw" style="display:none"><label>TrxID</label><input id="sft" autocapitalize="characters" autocomplete="off"></div><button class="btn" style="margin-top:10px" onclick="__sf('take')">${t('feTakeB')}</button>${p.guardian_phone ? `<a class="btn" style="text-decoration:none;margin-top:8px;background:var(--ok)" target="_blank" rel="noopener" href="https://wa.me/88${esc(p.guardian_phone)}?text=${encodeURIComponent(msg)}">${t('feRemB')}</a>` : ''}` : `<div class="muted" style="margin-top:8px">${t('feGoVer')}</div>`)
+      : `<div class="muted" style="margin-top:6px">✓ ${t('feNone')}</div>`}<div id="sfh"></div></div>`;
+  }
   let adminTab = 'pending', adminQ = '', facEdit = null, stCls = null, stBatch = null, stOne = null;
   // the server returns at most 1000 rows per call, so read page by page
   async function fetchAll(mk) {
@@ -1214,13 +1335,14 @@
     const { head, bar, isAdmin, people, byId, batches, slots, bm, enrolls, searchBox, wireSearch, showX } = c;
     const studs = people.filter((p) => p.role === 'student');
     const inB = {}, anyB = new Set(); enrolls.forEach((e) => { if (e.status === 'approved') (inB[e.student_id] = inB[e.student_id] || []).push(e); if (e.status !== 'rejected') anyB.add(e.student_id); });
+    const late = new Set((c.dues || []).filter(dLate).map((d) => d.student_id));
     const lvl = (b) => b.class_level || 'common';
     const has = (p, f) => (inB[p.id] || []).some((e) => bm[e.batch_id] && f(bm[e.batch_id]));
     const inCls = (p, k) => p.class_level === k || ((k === 'ssc' || k === 'common') && has(p, (b) => lvl(b) === k));
     const of = (k) => (k === 'none' ? studs.filter((p) => !anyB.has(p.id)) : k === 'nocls' ? studs.filter((p) => !p.class_level) : studs.filter((p) => inCls(p, k)));
     const kName = (k) => (k === 'none' ? t('stNoB') : k === 'nocls' ? t('stNoCls') : lvlName(k));
     const bName = (b) => `${b.subject || b.name} · ${slotLines(slots, b)[0]}`;
-    const sRow = (p) => `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;gap:12px;align-items:center;cursor:pointer" onclick="__st('one','${p.id}')">${avatar(p, 42)}<div class="sp" style="min-width:0"><b>${esc(p.full_name)}</b><div class="muted">${esc(p.student_code || '')}</div></div>${p.suspended ? pill('p-bad', 'suPill') : ''}<span class="muted" style="font-size:20px">›</span></div>`;
+    const sRow = (p) => `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;gap:12px;align-items:center;cursor:pointer" onclick="__st('one','${p.id}')">${avatar(p, 42)}<div class="sp" style="min-width:0"><b>${esc(p.full_name)}</b><div class="muted">${idTag(p.student_code, late.has(p.id))}</div></div>${p.suspended ? pill('p-bad', 'suPill') : ''}<span class="muted" style="font-size:20px">›</span></div>`;
     const listHtml = (l) => (l.length ? `<div class="card" style="padding-top:4px">${l.slice().sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '', 'bn')).map(sRow).join('')}</div>` : `<div class="muted">${t('noUsers')}</div>`);
     const show = (body) => { $app.innerHTML = head() + `<main>${bar}${body}</main>${tabs('admin')}`; };
     window.__st = async (act, v, el) => {
@@ -1249,11 +1371,12 @@
       const bo = (b) => `<option value="${b.id}">${esc(lvlName(lvl(b)) + ' · ' + bName(b))}</option>`;
       const par = people.filter((x) => x.role === 'parent' && x.parent_of === p.id);
       return show(`<div class="bvcr"><a onclick="__st('one','')">‹ ${t('back')}</a></div>
-        <div class="card"><div class="row" style="gap:14px;align-items:center">${avatar(p, 60)}<div class="sp"><b style="font-size:19px">${esc(p.full_name)}</b>${p.suspended ? ' ' + pill('p-bad', 'suPill') : ''}<div class="muted">${esc(p.student_code || '')}</div><div class="muted">${p.class_level ? clsName(p.class_level) : `<span style="color:#B42318">${t('stNoCls')}</span>`}${p.school ? ' · ' + esc(p.school) : ''}</div></div></div>
+        <div class="card"><div class="row" style="gap:14px;align-items:center">${avatar(p, 60)}<div class="sp"><b style="font-size:19px">${esc(p.full_name)}</b>${p.suspended ? ' ' + pill('p-bad', 'suPill') : ''}<div class="muted">${idTag(p.student_code, late.has(p.id))}</div><div class="muted">${p.class_level ? clsName(p.class_level) : `<span style="color:#B42318">${t('stNoCls')}</span>`}${p.school ? ' · ' + esc(p.school) : ''}</div></div></div>
           ${stEdit ? `<div style="margin-top:10px"><label>${t('fullName')}</label><input id="pen" value="${esc(p.full_name)}"><label>${t('stOwn')}</label><input id="pep" type="tel" inputmode="numeric" placeholder="${esc(t('phonePh'))}" value="${esc(p.phone || '')}"><label>${t('stGuard')}</label><input id="peg" type="tel" inputmode="numeric" placeholder="${esc(t('phonePh'))}" value="${esc(p.guardian_phone || '')}"><label>${t('schoolLbl')}</label><input id="pes" value="${esc(p.school || '')}"><div class="err" id="peerr"></div><div style="display:flex;gap:8px;margin-top:10px"><button class="btn" style="flex:1" onclick="__st('save')">${t('fSave')}</button><button class="btn" style="flex:none;width:100px;background:#E3E8F3;color:var(--ink)" onclick="__st('ed','')">${t('fCancel')}</button></div></div>`
           : `<div style="margin-top:10px">${tel(t('stOwn'), p.phone)}${tel(t('stGuard') + (par.length ? ' · ' + esc(par[0].full_name) : ''), p.guardian_phone)}</div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px"><button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit;padding:10px 14px" onclick="__st('ed','1')">✎ ${t('peEdit')}</button><button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit;padding:10px 14px" onclick="__adm('pw','${p.id}')">${t('pePw')}</button></div>`}
           <a class="btn" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:10px" href="#/progress/${p.id}">${t('pgOpen')}</a></div>
+        ${stuFee(c, p)}
         <div class="card"><b>${t('stBatches')}</b>${mine.map((e) => { const b = bm[e.batch_id]; const by = isAdmin && byId[e.approved_by]; return `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;margin-top:8px"><div class="sp"><b>${esc(b ? b.subject || b.name : '—')}</b>${b ? `<div class="muted">${esc(lvlName(lvl(b)) + ' · ' + slotLines(slots, b)[0])}</div>` : ''}${by ? `<div class="muted" style="font-size:12px">${t('approvedBy')}: ${esc(by.full_name)}</div>` : ''}</div><button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit" onclick="__st('rem','${e.id}')">${t('stRem')}</button></div>`; }).join('') || `<div class="muted" style="margin-top:6px">${t('stNoB')}</div>`}
           <label>＋ ${t('stAdd')}</label><select onchange="__st('add','',this)"><option value="">—</option>${near.length ? `<optgroup label="${esc(t('stNear'))}">${near.map(bo).join('')}</optgroup>` : ''}${far.length ? `<optgroup label="${esc(t('stFar'))}">${far.map(bo).join('')}</optgroup>` : ''}</select></div>
         ${isAdmin ? `<div class="card"><label style="margin-top:0">${t('stChange')}</label><select onchange="__st('lvl','',this)"><option value="">—</option>${CLASS_KEYS.map((k) => `<option value="${k}" ${p.class_level === k ? 'selected' : ''}>${clsName(k)}</option>`).join('')}</select>
@@ -1284,13 +1407,16 @@
     const isAdmin = me.role === 'admin';
     const head = () => top(t('adminT'), me.full_name, null, avatar(me, 44));
     $app.innerHTML = head() + `<main>${t('loading')}</main>${tabs('admin')}`;
-    const [pr, enAll, bt, fc, sl, csr] = await Promise.all([
+    const [pr, enAll, bt, fc, sl, csr, pyq, duq] = await Promise.all([
       fetchAll(() => sb.from('profiles').select('*').order('created_at', { ascending: false }).order('id')),
       fetchAll(() => sb.from('enrollments').select('*').order('id')),
       sb.from('batches').select('*'),
       sb.from('faculty').select('*').order('full_name'),
       sb.from('batch_slots').select('*'),
-      sb.from('class_subjects').select('*').order('position')]);
+      sb.from('class_subjects').select('*').order('position'),
+      sb.from('payments').select('ref').eq('status', 'pending').limit(500),
+      adminTab === 'student' ? fetchAll(() => sb.from('dues').select('*').eq('settled', false).order('id')) : { data: [] }]);
+    const payN = new Set((pyq.data || []).map((x) => x.ref)).size;
     if (pr.error) { $app.innerHTML = head() + `<main><div class="card">${esc(pr.error.message)}</div></main>${tabs('admin')}`; return; }
     const people = pr.data || []; const byId = Object.fromEntries(people.map((p) => [p.id, p]));
     const bm = Object.fromEntries((bt.data || []).map((b) => [b.id, b]));
@@ -1299,14 +1425,14 @@
     const pendE = enrolls.filter((e) => e.status === 'pending' && byId[e.student_id]);
     const bq = isAdmin ? batches.filter((b) => b.status === 'pending' || (b.status === 'active' && b.pending)).length + slots.filter((s) => (!s.approved && !(bm[s.batch_id] && bm[s.batch_id].status === 'pending')) || (s.approved && s.pending)).length : 0;
     const cnt = pendT.length + pendE.length + bq;
-    const tabsList = isAdmin ? ['pending', 'batches', 'routine', 'chapters', 'student', 'teacher', 'parent', 'assistant', 'faculty'] : ['pending', 'batches', 'routine', 'chapters', 'student', 'faculty'];
-    const tabLabel = { pending: 'pendTab', student: 'studentsTab', teacher: 'teachersTab', parent: 'parentsTab', assistant: 'tabAssist', faculty: 'tabFaculty', batches: 'tabBatches', routine: 'tabRoutine', classes: 'tabClasses', chapters: 'tabChapters' };
+    const tabsList = isAdmin ? ['pending', 'batches', 'routine', 'chapters', 'student', 'fees', 'teacher', 'parent', 'assistant', 'faculty'] : ['pending', 'batches', 'routine', 'chapters', 'student', 'fees', 'faculty'];
+    const tabLabel = { pending: 'pendTab', student: 'studentsTab', fees: 'feTab', teacher: 'teachersTab', parent: 'parentsTab', assistant: 'tabAssist', faculty: 'tabFaculty', batches: 'tabBatches', routine: 'tabRoutine', classes: 'tabClasses', chapters: 'tabChapters' };
     const clsTxt = (p) => (p.class_level ? (p.class_level === 'admission' ? t('admissionOpt') : t('classWord') + ' ' + num(p.class_level)) : '');
     const clsKey = (c) => (c === 'admission' ? t('admissionOpt') : num(c));
     const btn = (cls, act, id, label) => `<button class="pill ${cls}" style="border:0;cursor:pointer;font-family:inherit;margin:2px 0 2px 6px" onclick="__adm('${act}','${id}')">${t(label)}</button>`;
     const row = (p, actions, extra) => `<div class="card" style="display:flex;gap:12px;align-items:center">${avatar(p, 44)}<div class="sp" style="min-width:0"><b>${esc(p.full_name)}</b><div class="muted">${esc([p.student_code, p.role === 'teacher' ? p.subject : clsTxt(p), p.phone].filter(Boolean).join(' · '))}</div>${extra || ''}${p.role === 'parent' && p.parent_of && byId[p.parent_of] ? `<div class="muted">${t('childOf')}: ${esc(byId[p.parent_of].full_name)} (${esc(byId[p.parent_of].student_code || '')})</div>` : ''}</div><div style="flex:none;display:flex;flex-wrap:wrap;justify-content:flex-end;max-width:46%">${actions || ''}</div></div>`;
     const enrInfo = (p) => p.role !== 'student' ? '' : enrolls.filter((e) => e.student_id === p.id && e.status === 'approved').map((e) => { const b = bm[e.batch_id]; const by = byId[e.approved_by]; return `<div class="muted">✓ ${esc(b ? (b.subject || b.name) : '')}${by ? ` · ${t('approvedBy')}: ${esc(by.full_name)}` : ''}</div>`; }).join('');
-    const tabBtn = (k) => `<button onclick="__admTab('${k}')" style="flex:none;border:0;border-radius:12px;padding:9px 12px;font:700 13px inherit;font-family:inherit;cursor:pointer;white-space:nowrap;${adminTab === k ? 'background:var(--blue);color:#fff' : 'background:transparent;color:var(--muted)'}">${t(tabLabel[k])}${k === 'pending' && cnt ? ` <span style="background:#E5484D;color:#fff;border-radius:999px;padding:1px 6px;font-size:11px">${num(cnt)}</span>` : ''}</button>`;
+    const tabBtn = (k) => `<button onclick="__admTab('${k}')" style="flex:none;border:0;border-radius:12px;padding:9px 12px;font:700 13px inherit;font-family:inherit;cursor:pointer;white-space:nowrap;${adminTab === k ? 'background:var(--blue);color:#fff' : 'background:transparent;color:var(--muted)'}">${t(tabLabel[k])}${(k === 'pending' && cnt) || (k === 'fees' && payN) ? ` <span style="background:#E5484D;color:#fff;border-radius:999px;padding:1px 6px;font-size:11px">${num(k === 'fees' ? payN : cnt)}</span>` : ''}</button>`;
     const bar = `<div style="display:flex;gap:2px;background:var(--soft);border-radius:14px;padding:4px;margin-bottom:12px;overflow-x:auto">${tabsList.map(tabBtn).join('')}</div>`;
     const searchBox = `<div style="display:flex;gap:6px;margin-bottom:12px"><div style="position:relative;flex:1"><input id="aq" placeholder="${esc(t('searchPh'))}" value="${esc(adminQ)}" style="padding-right:38px"><button id="ax" style="position:absolute;right:6px;top:8px;border:0;background:#E3E8F3;border-radius:50%;width:32px;height:32px;cursor:pointer;font-size:16px;display:${adminQ ? 'block' : 'none'}">×</button></div><button id="amic" style="flex:none;width:48px;height:48px;border:1px solid #CBD2E1;border-radius:12px;background:#fff;font-size:20px;cursor:pointer">🎤</button></div>`;
     const wireSearch = (draw) => {
@@ -1333,7 +1459,9 @@
     } else if (['batches', 'routine', 'classes', 'chapters'].includes(adminTab)) {
       await officeTab({ head, bar, isAdmin, people, byId, batches, slots, bm, enrolls, csub });
     } else if (adminTab === 'student') {
-      studentsTab({ head, bar, isAdmin, people, byId, batches, slots, bm, enrolls, searchBox, wireSearch, showX });
+      studentsTab({ head, bar, isAdmin, people, byId, batches, slots, bm, enrolls, searchBox, wireSearch, showX, dues: duq.data || [] });
+    } else if (adminTab === 'fees') {
+      await feesTab({ head, bar, isAdmin, byId, batches, slots, bm });
     } else if (adminTab === 'faculty') {
       const cur = facEdit && facEdit !== 'new' ? faculty.find((f) => f.id === facEdit) : null;
       const sel = cur ? cur.classes || [] : [];
@@ -1393,7 +1521,7 @@
         showX();
       });
     }
-    window.__admTab = (k) => { adminTab = k; adminQ = ''; facEdit = null; batchEdit = null; slotEdit = null; bvOne = null; bvRt = false; chClass = null; chSubj = null; stCls = null; stBatch = null; stOne = null; stNew = false; dayOff = 0; gridCls = ''; gridTeacher = ''; adminScreen(); };
+    window.__admTab = (k) => { adminTab = k; adminQ = ''; facEdit = null; batchEdit = null; slotEdit = null; bvOne = null; bvRt = false; chClass = null; chSubj = null; stCls = null; stBatch = null; stOne = null; stNew = false; feMon = null; feCls = null; feB = null; feAll = false; dayOff = 0; gridCls = ''; gridTeacher = ''; adminScreen(); };
     window.__adm = async (act, id) => {
       let err = null;
       if (act === 'apT') err = (await sb.from('profiles').update({ approved: true }).eq('id', id)).error;
@@ -1424,7 +1552,7 @@
 
   let bClass = null;
   // ================= Student: batch tab, batch page, today's classes, more =================
-  const kidId = async () => { if (me.role !== 'parent') return me.id; const { data } = await sb.from('profiles').select('id').eq('parent_of', me.id).limit(1); return data && data[0] ? data[0].id : null; };
+  const kidId = async () => { if (me.role !== 'parent') return me.id; return me.parent_of || null; };
   const isExtra = (c) => !c.slot_id;
   const hm = (iso) => fmt(iso, { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Dhaka' });
   const dayT = (iso) => fmt(iso, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Dhaka' });
@@ -1496,7 +1624,7 @@
 
   async function moreScreen() {
     $app.innerHTML = top(t('more'), me.full_name, null, avatar(me, 52, true)) + `<main>
-      ${me.fee_due ? `<div class="card" style="background:#FDF0DC;border-color:#F3D9A8;margin-bottom:10px"><b style="color:#7A3A06">${t('feeDue')}</b></div>` : ''}
+      <a href="#/fee" class="card" style="display:block;text-decoration:none;color:inherit;font-weight:700;margin-bottom:10px">৳ ${t('feT')} ›</a>
       <div class="card" style="margin-bottom:10px"><div class="muted" style="margin-bottom:8px">${t('langLbl')}</div>${toggle(true)}</div>
       <a href="#/logout" class="card" style="display:block;text-decoration:none;color:var(--bad);font-weight:700">⎋ ${t('logout')}</a></main>${tabs('more')}`;
     const avin = document.getElementById('avin');
@@ -1615,6 +1743,7 @@
     const { data: p, error } = await sb.from('profiles').select('*').eq('id', data.session.user.id).maybeSingle();
     window.__bootErr = error ? (error.message || String(error)) : (p ? '' : 'NO_PROFILE_ROW');
     me = p;
+    try { const k = new Date().toISOString().slice(0, 10); if (p && localStorage.getItem('amb_dues') !== k) { const r = await sb.rpc('gen_dues'); if (!r.error) localStorage.setItem('amb_dues', k); } } catch (e) {}
     try { const k = new Date().toISOString().slice(0, 10); if (p && localStorage.getItem('amb_gen') !== k) { sb.rpc('generate_classes', { weeks: 4 }).then((r) => { if (!r.error) localStorage.setItem('amb_gen', k); }); } } catch (e) {}
     try { if (p && (p.lang === 'bn' || p.lang === 'en') && !localStorage.getItem('amb_lang')) lang = p.lang; } catch (e) {}
   }
@@ -1644,6 +1773,7 @@
       if (r === 'pchap') return await chapterReport(id, id2);
       if (r === 'home') return await home();
       if (r === 'classes') { location.hash = '#/batches'; return; }
+      if (r === 'fee') return await feeScreen();
       if (r === 'more') return await moreScreen();
       if (r === 'batch') return await batchPage(id);
       if (r === 'findbatch') return await findBatchScreen();

@@ -107,3 +107,5 @@ nav a b{filter:grayscale(1)}nav a.on b{filter:none}
 .dayc.on{background:#111;color:#fff;border-color:#111}
 
 select.btx{border-color:#E5484D;color:#B42318}
+
+.idred{background:#E5484D;color:#fff;font-weight:700;border-radius:8px;padding:1px 8px}
