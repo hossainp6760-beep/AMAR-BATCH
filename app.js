@@ -70,8 +70,8 @@
     $app.innerHTML = `<div style="padding:10px 18px 0"><div class="row"><div class="sp"></div>${toggle(true)}</div></div>
       <main><div style="text-align:center;margin-top:6px">${logo}<div style="font-size:20px;font-weight:700;color:var(--navy)">${t('academy')}</div><div style="font-size:14px;font-weight:600;color:var(--navy)">${t('tracker')}</div></div>
       <div><div style="font-size:24px;font-weight:700">${t('welcomeBack')}</div><div class="muted">${t('loginSub2')}</div></div>
-      <div style="display:flex;background:#EAF0FB;border-radius:14px;padding:4px;gap:2px">${tabBtn('student', 'roleStudent')}${tabBtn('teacher', 'roleTeacher')}${tabBtn('parent', 'roleParent')}</div>
-      <div class="card"><label style="margin-top:0">${t('sidOrPhone')}</label><input id="sid" placeholder="${esc(t('phonePh'))}" autocapitalize="characters" autocomplete="username">
+      <div style="display:flex;background:#EAF0FB;border-radius:14px;padding:4px;gap:2px">${tabBtn('student', 'roleStudent')}${tabBtn('teacher', 'roleTeacher')}</div>
+      <div class="card"><label style="margin-top:0">${t('sidOrPhone')}</label><input id="sid" placeholder="${esc(loginRole === 'student' ? t('lgPh') : t('phonePh'))}" autocapitalize="characters" autocomplete="username">${loginRole === 'student' ? `<div class="muted" style="font-size:13px;margin-top:6px">${t('lgHint')}</div>` : ''}
       <label>${t('pw')}</label><div style="position:relative"><input id="pw" type="password" autocomplete="current-password" style="padding-right:64px"><button id="eye" type="button" style="position:absolute;right:8px;top:8px;height:32px;border:0;background:transparent;color:var(--blue);font:600 13px inherit;font-family:inherit;cursor:pointer">${t('showPw')}</button></div>
       <div style="text-align:right;margin-top:8px"><a href="javascript:void(0)" id="fg" style="color:var(--blue);font-size:13px;font-weight:600;text-decoration:none">${t('forgot')}</a></div>
       <div class="err" id="err"></div><div style="height:10px"></div><button class="btn" id="go">${t('login')}</button></div>
@@ -84,13 +84,17 @@
       else { err.style.color = ''; err.textContent = t('forgotMsg'); }
     };
     document.getElementById('go').onclick = async () => {
-      const sid = document.getElementById('sid').value.trim().toLowerCase();
-      const pw = document.getElementById('pw').value;
-      const { error } = await sb.auth.signInWithPassword({ email: authEmail(sid), password: pw });
+      const sid = document.getElementById('sid').value.trim().toLowerCase().replace(/[০-৯]/g, (d) => '০১২৩৪৫৬৭৮৯'.indexOf(d));
+      const pw = document.getElementById('pw').value, go = document.getElementById('go'); go.disabled = true;
+      const ph = sid.replace(/[\s-]/g, ''); let tries = [authEmail(/^01\d{9}$/.test(ph) ? ph : sid)];
+      if (loginRole === 'student' && /^01\d{9}$/.test(ph)) { const { data: ids } = await sb.rpc('login_ids', { ph }); if (ids && ids.length) tries = [...ids.map((x) => authEmail(x)), ...tries]; }
+      let error = null;
+      for (const email of tries) { error = (await sb.auth.signInWithPassword({ email, password: pw })).error; if (!error || error.code === 'user_banned') break; }
+      go.disabled = false;
       if (error) { document.getElementById('err').textContent = t(error.code === 'user_banned' || /banned/i.test(error.message || '') ? 'suMsg' : 'badLogin'); return; }
       await boot();
       if (!me) { document.getElementById('err').textContent = 'Profile error: ' + (window.__bootErr || 'unknown'); return; }
-      const ok = loginRole === 'teacher' ? ['teacher', 'admin', 'assistant'].includes(me.role) : me.role === loginRole;
+      const ok = loginRole === 'teacher' ? ['teacher', 'admin', 'assistant'].includes(me.role) : ['student', 'parent'].includes(me.role);
       if (!ok) { await sb.auth.signOut(); me = null; document.getElementById('err').textContent = t('wrongRole'); return; }
       if (location.hash === '#/home') render(); else location.hash = '#/home';
     };
@@ -211,7 +215,7 @@
     const v = { nm: keep('nm'), ph: keep('ph'), em: keep('em'), sj: keep('sj'), sc: keep('sc'), sk: keep('sk'), gp: keep('gp') };
     const clsOpts = ['5','6','7','8','9','10','11','12','admission'].map((c) => `<option value="${c}">${c === 'admission' ? t('admissionOpt') : t('classWord') + ' ' + num(c)}</option>`).join('');
     $app.innerHTML = `${top(t('createAcc'), t('signupSub'))}<main><div class="card">
-      <div style="display:flex;gap:4px;background:var(--soft);border-radius:14px;padding:4px;margin-bottom:6px">${chip('student', 'roleStudent')}${chip('teacher', 'roleTeacher')}${chip('parent', 'roleParent')}</div>
+      <div style="display:flex;gap:4px;background:var(--soft);border-radius:14px;padding:4px;margin-bottom:6px">${chip('student', 'roleStudent')}${chip('teacher', 'roleTeacher')}</div>
       <label>${t('fullName')}</label><input id="nm" autocomplete="name" value="${v.nm}">
       <label>${t('phone')}</label><input id="ph" type="tel" inputmode="numeric" placeholder="${esc(t('phonePh'))}" autocomplete="tel" value="${v.ph}">
       ${signRole === 'student' ? `<label>${t('classLbl')}</label><select id="cl"><option value="">${t('classPick')}</option>${clsOpts}</select>
@@ -219,7 +223,7 @@
       <label>${t('guardianPh')}</label><input id="gp" type="tel" inputmode="numeric" placeholder="${esc(t('phonePh'))}" value="${v.gp}">` : ''}
       ${signRole === 'teacher' ? `<label>${t('subjectLbl')}</label><input id="sj" placeholder="${esc(t('subjectPh'))}" value="${v.sj}"><div class="muted" style="font-size:12px;margin-top:4px">${t('teacherNote')}</div>` : ''}
       ${signRole === 'parent' ? `<label>${t('childId')}</label><input id="sc" placeholder="AB-2026-015" autocapitalize="characters" value="${v.sc}"><div class="muted" style="font-size:12px;margin-top:4px">${t('childIdHint')}</div>` : ''}
-      <label>${t('emailLbl')}</label><input id="em" type="email" autocomplete="email" value="${v.em}"><div class="muted" style="font-size:12px;margin-top:4px">${t('emailHint')}</div>
+      ${signRole === 'student' ? `<div class="muted" style="font-size:13px;margin-top:8px">${t('lgShare')}</div><input id="em" type="hidden" value="">` : `<label>${t('emailLbl')}</label><input id="em" type="email" autocomplete="email" value="${v.em}"><div class="muted" style="font-size:12px;margin-top:4px">${t('emailHint')}</div>`}
       <label>${t('photoOpt')}</label><input id="pic" type="file" accept="image/*">
       <label>${t('pw')}</label><input id="pw" type="password" autocomplete="new-password"><div class="err" id="err"></div><div style="height:12px"></div>
       <button class="btn" id="go">${t('signup')}</button></div>
@@ -244,6 +248,7 @@
       if (signRole === 'student' && !/^01\d{9}$/.test(gp)) { err.textContent = t('guardianBad'); return; }
       if (pw.length < 6) { err.textContent = t('pwShort'); return; }
       const btn = document.getElementById('go'); btn.disabled = true;
+      if (signRole === 'student') { const { data: ids } = await sb.rpc('login_ids', { ph }); if (ids && ids.length) { btn.disabled = false; err.textContent = t('lgDup'); return; } }
       if (signRole === 'parent') {
         if (!sc) { err.textContent = t('childIdNeed'); btn.disabled = false; return; }
         const { data: ok } = await sb.rpc('student_exists', { code: sc });
@@ -1115,7 +1120,6 @@
         <div class="row" style="gap:6px">${LV.slice().reverse().map((l, i) => { const v = [25, 50, 70, 90][i]; return `<button class="pill" style="border:0;cursor:pointer;font-family:inherit;padding:8px 6px;flex:1;background:${l[3]}1F;color:${l[3]}" onclick="document.getElementById('rv').value=${v}">${l[1]}</button>`; }).join('')}</div>
         <label>${t('rpPct')}</label><input id="rv" type="number" min="0" max="100" step="5" value="${shown != null ? shown : 70}">
         <label>${t('rpNote')}</label><textarea id="rn" style="width:100%;min-height:70px;border:1px solid #D9DADE;border-radius:14px;padding:10px;font:15px inherit;font-family:inherit"></textarea>
-        <label style="display:flex;gap:8px;align-items:center;font-weight:600"><input id="rp" type="checkbox" style="width:20px;height:20px"> ${t('rpParentOnly')}</label>
         <div class="err" id="rerr"></div><button class="btn" id="rsave" style="margin-top:8px">${t('rpSave')}</button></div></div>` : '';
     $app.innerHTML = top(o.c.name, o.c.subject, backTo) + `<main>
       <div class="card" style="text-align:center"><div style="font-size:40px;font-weight:800;color:${lvCol(shown)}">${shown == null ? '—' : num(String(shown)) + '%'}</div><div style="margin:4px 0 8px">${lvPill(shown)}</div>
@@ -1136,7 +1140,7 @@
       document.getElementById('rsave').onclick = async () => {
         const v = Math.max(0, Math.min(100, Math.round(+document.getElementById('rv').value)));
         if (isNaN(v)) return; const b = document.getElementById('rsave'); b.disabled = true;
-        const { error } = await sb.from('chapter_ratings').insert({ student_id: sid, chapter_id: chId, rating: v, note: document.getElementById('rn').value.trim() || null, parent_only: document.getElementById('rp').checked, created_by: me.id });
+        const { error } = await sb.from('chapter_ratings').insert({ student_id: sid, chapter_id: chId, rating: v, note: document.getElementById('rn').value.trim() || null, parent_only: false, created_by: me.id });
         if (error) { b.disabled = false; document.getElementById('rerr').textContent = t('err') + ' — ' + error.message; return; }
         chapterReport(sid, chId);
       };
@@ -1400,17 +1404,18 @@
       if (!ok.test(gp)) { err.textContent = t('guardianBad'); return; }
       if (ph && !ok.test(ph)) { err.textContent = t('phoneBad'); return; }
       btn.disabled = true;
+      if (!uid && ph) { const { data: ids } = await sb.rpc('login_ids', { ph }); if (ids && ids.length && !confirm(t('lgSame').replace('{id}', ids.join(', ').toUpperCase()))) { btn.disabled = false; return; } }
       if (!uid) {
         const r = new Uint32Array(3); crypto.getRandomValues(r); madePw = String(100000 + (r[0] % 900000));
         // a separate client, so the admin stays logged in
         const sb2 = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'amb_admit' } });
-        const { data, error } = await sb2.auth.signUp({ email: `${ph || 'tmp-' + r[1].toString(36) + r[2].toString(36)}@${cfg.EMAIL_DOMAIN}`, password: madePw, options: { data: { full_name: nm, phone: ph || null, lang, role: 'student', subject: '', class_level: cl, school: $('ads').value.trim(), guardian_phone: gp } } });
+        const { data, error } = await sb2.auth.signUp({ email: `tmp-${r[1].toString(36)}${r[2].toString(36)}@${cfg.EMAIL_DOMAIN}`, password: madePw, options: { data: { full_name: nm, phone: ph || null, lang, role: 'student', subject: '', class_level: cl, school: $('ads').value.trim(), guardian_phone: gp } } });
         if (error || !data.user) { btn.disabled = false; err.textContent = error && /registered|exists/i.test(error.message) ? t('adExists') : (error && error.message) || t('err'); return; }
         uid = data.user.id;
       }
       const { data: login, error: e2 } = await sb.rpc('staff_admit', { uid, batch_ids: [...document.querySelectorAll('.adb:checked')].map((x) => x.value) });
       if (e2) { btn.disabled = false; err.textContent = t('adHalf') + ' ' + rpcMsg(e2); return; }
-      const msg = `${t('adMsg1')}\n${nm} · ${clsName(cl)}\n\n${t('adMsg2')}: ${location.origin}\n${t('pePwLogin')}: ${String(login).toUpperCase()}\n${t('pw')}: ${madePw}\n\n${t('adMsg3')}`;
+      const msg = `${t('adMsg1')}\n${nm} · ${clsName(cl)}\n\n${t('adMsg2')}: ${location.origin}\n${t('pePwLogin')}: ${String(login).toUpperCase()}\n${t('pw')}: ${madePw}\n\n${t('lgMsg')}\n${t('adMsg3')}`;
       show(`<div class="card"><h3 style="margin-top:0">✓ ${t('adDone')}</h3><div style="white-space:pre-line;background:var(--soft);border-radius:14px;padding:14px">${esc(msg)}</div><div class="muted" style="font-size:13px;margin-top:8px">${t('adOnce')}</div>
         <button class="btn" id="adcp" style="margin-top:12px">${t('adCopy')}</button>
         <a class="btn" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:8px;background:var(--ok)" target="_blank" rel="noopener" href="https://wa.me/88${gp}?text=${encodeURIComponent(msg)}">${t('adWa')}</a>
@@ -1516,14 +1521,15 @@
     const bq = isAdmin ? batches.filter((b) => b.status === 'pending' || (b.status === 'active' && b.pending)).length + slots.filter((s) => (!s.approved && !(bm[s.batch_id] && bm[s.batch_id].status === 'pending')) || (s.approved && s.pending)).length : 0;
     const cnt = pendT.length + pendE.length + bq;
     const tabsList = isAdmin ? ['pending', 'batches', 'routine', 'chapters', 'student', 'fees', 'teacher', 'parent', 'assistant'] : ['pending', 'batches', 'routine', 'chapters', 'student', 'fees', 'teacher'];
+    if (!people.some((p) => p.role === 'parent')) { const i = tabsList.indexOf('parent'); if (i >= 0) tabsList.splice(i, 1); }
     const tabLabel = { pending: 'pendTab', student: 'studentsTab', fees: 'feTab', teacher: 'tcTab', parent: 'parentsTab', assistant: 'tabAssist', batches: 'tabBatches', routine: 'tabRoutine', classes: 'tabClasses', chapters: 'tabChapters' };
     const clsTxt = (p) => (p.class_level ? (p.class_level === 'admission' ? t('admissionOpt') : t('classWord') + ' ' + num(p.class_level)) : '');
     const clsKey = (c) => (c === 'admission' ? t('admissionOpt') : num(c));
     const btn = (cls, act, id, label) => `<button class="pill ${cls}" style="border:0;cursor:pointer;font-family:inherit;margin:2px 0 2px 6px" onclick="__adm('${act}','${id}')">${t(label)}</button>`;
     const row = (p, actions, extra) => `<div class="card" style="display:flex;gap:12px;align-items:center">${avatar(p, 44)}<div class="sp" style="min-width:0"><b>${esc(p.full_name)}</b><div class="muted">${esc([p.student_code, p.role === 'teacher' ? p.subject : clsTxt(p), p.phone].filter(Boolean).join(' · '))}</div>${extra || ''}${p.role === 'parent' && p.parent_of && byId[p.parent_of] ? `<div class="muted">${t('childOf')}: ${esc(byId[p.parent_of].full_name)} (${esc(byId[p.parent_of].student_code || '')})</div>` : ''}</div><div style="flex:none;display:flex;flex-wrap:wrap;justify-content:flex-end;max-width:46%">${actions || ''}</div></div>`;
     const enrInfo = (p) => p.role !== 'student' ? '' : enrolls.filter((e) => e.student_id === p.id && e.status === 'approved').map((e) => { const b = bm[e.batch_id]; const by = byId[e.approved_by]; return `<div class="muted">✓ ${esc(b ? (b.subject || b.name) : '')}${by ? ` · ${t('approvedBy')}: ${esc(by.full_name)}` : ''}</div>`; }).join('');
-    const tabBtn = (k) => `<button onclick="__admTab('${k}')" style="flex:none;border:0;border-radius:12px;padding:9px 12px;font:700 13px inherit;font-family:inherit;cursor:pointer;white-space:nowrap;${adminTab === k ? 'background:var(--blue);color:#fff' : 'background:transparent;color:var(--muted)'}">${t(tabLabel[k])}${(k === 'pending' && cnt) || (k === 'fees' && payN) ? ` <span style="background:#E5484D;color:#fff;border-radius:999px;padding:1px 6px;font-size:11px">${num(k === 'fees' ? payN : cnt)}</span>` : ''}</button>`;
-    const bar = `<div style="display:flex;gap:2px;background:var(--soft);border-radius:14px;padding:4px;margin-bottom:12px;overflow-x:auto">${tabsList.map(tabBtn).join('')}</div>`;
+    const tabBtn = (k) => `<button ${adminTab === k ? 'data-on="1"' : ''} onclick="__admTab('${k}')" style="flex:none;border:0;border-radius:12px;padding:9px 12px;font:700 13px inherit;font-family:inherit;cursor:pointer;white-space:nowrap;${adminTab === k ? 'background:var(--blue);color:#fff' : 'background:transparent;color:var(--muted)'}">${t(tabLabel[k])}${(k === 'pending' && cnt) || (k === 'fees' && payN) ? ` <span style="background:#E5484D;color:#fff;border-radius:999px;padding:1px 6px;font-size:11px">${num(k === 'fees' ? payN : cnt)}</span>` : ''}</button>`;
+    const bar = `<div id="abar" class="nosb" style="display:flex;gap:2px;background:var(--soft);border-radius:14px;padding:4px;margin-bottom:12px;overflow-x:auto">${tabsList.map(tabBtn).join('')}</div>`;
     const searchBox = `<div style="display:flex;gap:6px;margin-bottom:12px"><div style="position:relative;flex:1"><input id="aq" placeholder="${esc(t('searchPh'))}" value="${esc(adminQ)}" style="padding-right:38px"><button id="ax" style="position:absolute;right:6px;top:8px;border:0;background:#E3E8F3;border-radius:50%;width:32px;height:32px;cursor:pointer;font-size:16px;display:${adminQ ? 'block' : 'none'}">×</button></div><button id="amic" style="flex:none;width:48px;height:48px;border:1px solid #CBD2E1;border-radius:12px;background:#fff;font-size:20px;cursor:pointer">🎤</button></div>`;
     const wireSearch = (draw) => {
       const aq = document.getElementById('aq');
@@ -1794,6 +1800,7 @@
     const { data: p, error } = await sb.from('profiles').select('*').eq('id', data.session.user.id).maybeSingle();
     window.__bootErr = error ? (error.message || String(error)) : (p ? '' : 'NO_PROFILE_ROW');
     me = p;
+    if (p && p.role === 'student' && /^01\d{9}@/.test(data.session.user.email || '')) { try { await sb.rpc('fix_my_login'); } catch (e) {} }
     try { const k = new Date().toISOString().slice(0, 10); if (p && localStorage.getItem('amb_dues') !== k) { const r = await sb.rpc('gen_dues'); if (!r.error) localStorage.setItem('amb_dues', k); } } catch (e) {}
     try { const k = new Date().toISOString().slice(0, 10); if (p && localStorage.getItem('amb_gen') !== k) { sb.rpc('generate_classes', { weeks: 4 }).then((r) => { if (!r.error) localStorage.setItem('amb_gen', k); }); } } catch (e) {}
     try { if (p && (p.lang === 'bn' || p.lang === 'en') && !localStorage.getItem('amb_lang')) lang = p.lang; } catch (e) {}
@@ -1842,5 +1849,10 @@
   window.addEventListener('hashchange', render);
   window.addEventListener('storage', (e) => { if (e.key === 'amb_lang' && (e.newValue === 'bn' || e.newValue === 'en')) { lang = e.newValue; render(); } });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  // keep the chosen admin tab in view after every redraw
+  if (typeof MutationObserver !== 'undefined') new MutationObserver(() => {
+    const b = document.getElementById('abar'), on = b && b.querySelector('[data-on]'); if (!on || b.dataset.done) return; b.dataset.done = '1';
+    const r = b.getBoundingClientRect(), o = on.getBoundingClientRect(); b.scrollLeft += o.left - r.left - (r.width - o.width) / 2;
+  }).observe($app, { childList: true });
   boot().then(render);
 })();
