@@ -446,11 +446,12 @@
     const { head, bar, batches } = c;
     $app.innerHTML = head() + `<main>${bar}${t('loading')}</main>${tabs('admin')}`;
     const { data } = await sb.from('chapters').select('*').eq('class_level', chClass).order('subject').order('position');
-    const rows = data || [];
+    const rows = (data || []).slice().sort((x, y) => (x.position || 0) - (y.position || 0) || chKey(x) - chKey(y));
+    chRows = rows;
     const bySub = {}; rows.forEach((r) => { (bySub[r.subject] = bySub[r.subject] || []).push(r); });
     const subs = [...new Set([...rows.map((r) => r.subject), ...(batches || []).filter((b) => b.class_level === chClass && b.subject).map((b) => b.subject)])];
     const chips = CLASS_KEYS.map((k) => `<button onclick="__ch('cls','${k}')" style="flex:none;border:0;border-radius:999px;padding:8px 14px;font:700 13px inherit;font-family:inherit;cursor:pointer;${chClass === k ? 'background:var(--blue);color:#fff' : 'background:#E3E8F3;color:var(--ink)'}">${clsName(k)}</button>`).join('');
-    const list = Object.keys(bySub).map((s) => `<div class="card"><b>${esc(s)}</b> <span class="muted">(${num(bySub[s].length)})</span>${bySub[s].map((r, i) => `<div class="row" style="padding:6px 0;border-top:1px solid #EEF1F7"><div class="sp">${num(i + 1)}. ${esc(r.name)}</div><button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit" onclick="__ch('del','${r.id}')">✕</button></div>`).join('')}</div>`).join('');
+    const list = Object.keys(bySub).map((s) => `<div class="card"><b>${esc(s)}</b> <span class="muted">(${num(bySub[s].length)})</span><div class="chb">${bySub[s].map((r, i) => `<div class="row chr" data-id="${r.id}" style="padding:6px 0;border-top:1px solid #EEF1F7;background:#fff"><span class="chh" style="touch-action:none;cursor:grab;font-size:22px;padding:4px 10px 4px 2px;color:#8A8E95;user-select:none">☰</span><div class="sp">${esc(r.name)}</div><button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit" onclick="__ch('del','${r.id}')">✕</button></div>`).join('')}</div></div>`).join('');
     $app.innerHTML = head() + `<main>${bar}
       <div style="display:flex;gap:6px;overflow-x:auto;margin-bottom:12px">${chips}</div>
       ${list || `<div class="muted" style="margin-bottom:12px">${t('chapEmpty')}</div>`}
@@ -458,7 +459,39 @@
         <label>${t('chapSubject')}</label><input id="chSub" list="chSubs" placeholder="${esc(t('chapSubject'))}"><datalist id="chSubs">${subs.map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
         <label>${t('chapLines')}</label><textarea id="chLines" rows="6" style="width:100%;border:1px solid #D5DBE8;border-radius:12px;padding:10px;font:inherit"></textarea>
         <button class="btn" style="margin-top:10px" onclick="__ch('add')">${t('chapAddBtn')}</button></div></main>${tabs('admin')}`;
+    chDrag();
   }
+  function chDrag() {
+    document.querySelectorAll('.chh').forEach((h) => {
+      h.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        const row = h.closest('.chr'), box = row.parentNode; let startY = e.clientY, moved = false;
+        try { h.setPointerCapture(e.pointerId); } catch (x) {}
+        row.style.position = 'relative'; row.style.zIndex = '5'; row.style.boxShadow = '0 6px 18px rgba(0,0,0,.18)'; row.style.borderRadius = '12px';
+        const mv = (ev) => {
+          moved = true;
+          if (ev.clientY < 130) window.scrollBy(0, -12); else if (ev.clientY > window.innerHeight - 150) window.scrollBy(0, 12);
+          row.style.transform = `translateY(${ev.clientY - startY}px)`;
+          const r = row.getBoundingClientRect(), cy = r.top + r.height / 2;
+          const prev = row.previousElementSibling, next = row.nextElementSibling;
+          if (prev && cy < prev.getBoundingClientRect().top + prev.getBoundingClientRect().height / 2) { const ph = prev.getBoundingClientRect().height; box.insertBefore(row, prev); startY -= ph; row.style.transform = `translateY(${ev.clientY - startY}px)`; }
+          else if (next && cy > next.getBoundingClientRect().top + next.getBoundingClientRect().height / 2) { const nh = next.getBoundingClientRect().height; box.insertBefore(next, row); startY += nh; row.style.transform = `translateY(${ev.clientY - startY}px)`; }
+        };
+        const up = async () => {
+          h.removeEventListener('pointermove', mv); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up);
+          row.style.transform = ''; row.style.boxShadow = ''; row.style.zIndex = '';
+          if (!moved) return;
+          const ids = [...box.querySelectorAll('.chr')].map((x) => x.dataset.id);
+          const ups = ids.map((id, k) => ({ id, pos: k + 1 })).filter((x) => { const c = chRows.find((r) => r.id === x.id); return c && c.position !== x.pos; });
+          const res = await Promise.all(ups.map((x) => sb.from('chapters').update({ position: x.pos }).eq('id', x.id)));
+          const er = res.find((x) => x.error); if (er) { alert(er.error.message || t('err')); }
+          adminScreen();
+        };
+        h.addEventListener('pointermove', mv); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+      });
+    });
+  }
+  let chRows = [];
   window.__ch = async (act, id) => {
     if (act === 'cls') { chClass = id; return adminScreen(); }
     if (act === 'del') { if (!confirm(t('chapDelConfirm'))) return; const { error } = await sb.from('chapters').delete().eq('id', id); if (error) { alert(error.message || t('err')); return; } return adminScreen(); }
@@ -704,6 +737,9 @@
   // recent results count double (last 5), so improvement shows quickly
   const pgWavg = (items) => { if (!items.length) return null; const s = items.slice().sort((x, y) => x.when - y.when); let num_ = 0, den = 0; s.forEach((x, i) => { const w = i >= s.length - 5 ? 2 : 1; num_ += x.pct * w; den += w; }); return Math.round(num_ / den); };
   let pgSub = '', pgWk = -1;
+  // natural chapter order: leading number (বাংলা/English digits) or ordinal word (প্রথম, দ্বিতীয় …)
+  const ORD = ['প্রথম', 'দ্বিতীয়', 'তৃতীয়', 'চতুর্থ', 'পঞ্চম', 'ষষ্ঠ', 'সপ্তম', 'অষ্টম', 'নবম', 'দশম', 'একাদশ', 'দ্বাদশ', 'ত্রয়োদশ', 'চতুর্দশ', 'পঞ্চদশ'];
+  const chKey = (c) => { const n = String(c.name || '').trim().replace(/[০-৯]/g, (d) => '০১২৩৪৫৬৭৮৯'.indexOf(d)); const m = n.match(/^\D{0,12}?(\d+(?:\.\d+)?)/); if (/^\d/.test(n) && m) return parseFloat(m[1]); const i = ORD.findIndex((w) => n.startsWith(w)); return i >= 0 ? i + 1 : 1000 + (c.position || 0); };
 
   async function pgLoad(sid, stu) {
     const { data: en } = await sb.from('enrollments').select('batch_id').eq('student_id', sid).eq('status', 'approved');
@@ -748,7 +784,7 @@
       o.disp = o.tr ? o.tr.rating : (o.n >= 3 ? o.sys : null);
       o.lastAct = Math.max(0, ...[...o.ex, ...o.rec, ...o.hw].map((x) => x.when.getTime()));
       return o;
-    }); const matched = list.filter((o) => subjSet.has(o.c.subject) || o.n || o.tr); const list2 = (matched.length ? matched : list).sort((a, b) => String(a.c.subject).localeCompare(String(b.c.subject), 'bn') || (a.c.position || 0) - (b.c.position || 0));
+    }); const matched = list.filter((o) => subjSet.has(o.c.subject) || o.n || o.tr); const list2 = (matched.length ? matched : list).sort((a, b) => String(a.c.subject).localeCompare(String(b.c.subject), 'bn') || (a.c.position || 0) - (b.c.position || 0) || chKey(a.c) - chKey(b.c));
     // attendance with class dates
     const list_ = list2;
     const att = (aq.data || []).map((a) => ({ status: a.status, subject: csub[a.class_id], when: cd[a.class_id] || new Date(0) })).sort((x, y) => x.when - y.when);
