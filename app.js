@@ -616,8 +616,8 @@
   const lvlName = (k) => (k === 'common' ? t('commonCourse') : clsName(k));
   const subjCard = (k, n, act) => `<div class="card bvc" onclick="${act}"><div class="row"><div class="sp"><b>${esc(k)}</b><div>${n ? `<span class="muted">${num(n)} ${t('ixN')}</span>` : `<span style="color:#B42318;font-size:14px">${t('ixNone')}</span>`}</div></div><span class="muted" style="font-size:20px">›</span></div></div>`;
   // chapter list of one class + subject (office and teachers)
-  function chapListHtml(rows, canDel) {
-    return `<div class="card"><b>${t('ixList')}</b>${rows.length ? `<div class="muted" style="font-size:13px;margin-bottom:6px">${t('ixHint')}</div><div class="chb">${rows.map((r) => `<div class="row chr" data-id="${r.id}" style="padding:6px 0;border-top:1px solid #EEF1F7;background:#fff"><span class="chh" style="touch-action:none;cursor:grab;font-size:22px;padding:4px 10px 4px 2px;color:#8A8E95;user-select:none">☰</span><div class="sp" onclick="__ch('ren','${r.id}')">${esc(r.name)}</div>${canDel ? `<button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit" onclick="__ch('del','${r.id}')">✕</button>` : ''}</div>`).join('')}</div>` : `<div class="muted" style="margin-top:6px">${t('ixNone')}</div>`}</div>
+  function chapListHtml(rows) {
+    return `<div class="card"><b>${t('ixList')}</b>${rows.length ? `<div class="muted" style="font-size:13px;margin-bottom:6px">${t('ixHint')}</div><div class="chb">${rows.map((r) => `<div class="row chr" data-id="${r.id}" style="padding:6px 0;border-top:1px solid #EEF1F7;background:#fff"><span class="chh" style="touch-action:none;cursor:grab;font-size:22px;padding:4px 10px 4px 2px;color:#8A8E95;user-select:none">☰</span><div class="sp" onclick="__ch('ren','${r.id}')">${esc(r.name)}</div><button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit" onclick="__ch('del','${r.id}')">✕</button></div>`).join('')}</div>` : `<div class="muted" style="margin-top:6px">${t('ixNone')}</div>`}</div>
       <div class="card"><b>＋ ${t('chapAdd')}</b><label>${t('chapLines')}</label><textarea id="chLines" rows="4" style="width:100%;border:1px solid #D5DBE8;border-radius:12px;padding:10px;font:inherit"></textarea>
         <button class="btn" style="margin-top:10px" onclick="__ch('add')">${t('chapAddBtn')}</button></div>`;
   }
@@ -639,7 +639,7 @@
       return show((subs.map((k) => subjCard(k, n[k], `__ch('sub','${encodeURIComponent(k)}')`)).join('') || `<div class="muted">${t('bvNoSub')}</div>`)
         + `<div class="card" style="margin-top:10px"><label style="margin-top:0">＋ ${t('bvAddSub')}</label><div style="display:flex;gap:6px"><input id="ixnew" style="flex:1" placeholder="${esc(t('facSubject'))}"><button class="btn" style="flex:none;width:80px" onclick="__ch('addSub')">${t('fSave')}</button></div></div>`);
     }
-    chRows = chSort(data); show(chapListHtml(chRows, true)); chDrag();
+    chRows = chSort(data); show(chapListHtml(chRows)); chDrag();
   }
   // Teacher: index of the subjects they teach
   async function indexScreen() {
@@ -660,7 +660,7 @@
     }
     const { data, error } = await sb.from('chapters').select('*').eq('class_level', chClass).eq('subject', chSubj).order('position');
     if (error) return show(`<div class="card">${esc(error.message)}</div>`);
-    chRows = chSort(data); show(`<div class="bvcr"><a onclick="__ch('pair','')">‹ ${t('back')}</a></div>` + chapListHtml(chRows, false), chSubj + ' · ' + lvlName(chClass)); chDrag();
+    chRows = chSort(data); show(`<div class="bvcr"><a onclick="__ch('pair','')">‹ ${t('back')}</a></div>` + chapListHtml(chRows), chSubj + ' · ' + lvlName(chClass)); chDrag();
   }
   // Add chapters at the end; returns an error or null
   async function addChapters(level, subject, names) {
@@ -710,10 +710,11 @@
     if (act === 'ren') { const r = chRows.find((x) => x.id === id); if (!r) return; const v = prompt(t('ixRen'), r.name); if (v === null || !v.trim() || v.trim() === r.name) return;
       if (fail((await sb.from('chapters').update({ name: v.trim() }).eq('id', id)).error)) return; return chReload(); }
     if (act === 'del') {
-      const [a, b] = await Promise.all([sb.from('recitations').select('id').eq('chapter_id', id).limit(1), sb.from('homeworks').select('id').eq('chapter_id', id).limit(1)]);
-      if (fail(a.error || b.error)) return;
-      if (a.data.length || b.data.length) { alert(t('ixUsed')); return; }
-      if (!confirm(t('chapDelConfirm'))) return; if (fail((await sb.from('chapters').delete().eq('id', id)).error)) return; return chReload(); }
+      const u = await sb.rpc('chapter_unused', { cid: id }); if (fail(u.error)) return;
+      if (!u.data) { alert(t('ixUsed')); return; }
+      if (!confirm(t('chapDelConfirm'))) return;
+      const d = await sb.from('chapters').delete().eq('id', id).select('id'); if (fail(d.error)) return;
+      if (!d.data.length) { alert(t('err')); return; } return chReload(); }
     if (act === 'add') {
       const names = [...new Set(document.getElementById('chLines').value.split('\n').map((x) => x.trim()).filter(Boolean))];
       if (!names.length) { alert(t('chapNeed')); return; }
