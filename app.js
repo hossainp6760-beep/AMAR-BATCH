@@ -720,17 +720,18 @@
       sb.from('chapter_ratings').select('*').eq('student_id', sid).order('created_at', { ascending: false })]);
     const now = new Date();
     const subs = Object.fromEntries((sq.data || []).map((s) => [s.homework_id, s]));
-    const chm = {};
+    const chm = {}; const loose = { hw: [], rec: [], ex: [] };
     (cq.data || []).forEach((c) => { chm[c.id] = { c, hw: [], rec: [], ex: [], ratings: [] }; });
     (hq.data || []).forEach((h) => {
       const s = subs[h.id], due = new Date(h.due_at); let pct = null, marks = null;
       if (h.kind === 'exam' && s && s.marks != null) { marks = Number(s.marks); pct = Math.round((marks * 100) / Number(h.max_marks || 1)); }
       else if (s && s.completion != null) pct = s.completion;
       else if (!s && due < now) pct = 0;
-      if (pct == null || !h.chapter_id || !chm[h.chapter_id]) return;
+      if (pct == null) return;
+      if (!h.chapter_id || !chm[h.chapter_id]) { (h.kind === 'exam' ? loose.ex : loose.hw).push({ title: h.title, when: due, pct, subject: h.subject }); return; }
       (h.kind === 'exam' ? chm[h.chapter_id].ex : chm[h.chapter_id].hw).push({ title: h.title, when: due, pct, missed: !s, marks, max: Number(h.max_marks || 0) });
     });
-    (rq.data || []).forEach((r) => { if (r.chapter_id && chm[r.chapter_id]) chm[r.chapter_id].rec.push({ when: new Date(r.created_at), res: r.result, pct: r.result === 'full' ? 100 : r.result === 'half' ? 50 : 0, topic: r.topic || '' }); });
+    (rq.data || []).forEach((r) => { if (!r.chapter_id || !chm[r.chapter_id]) { loose.rec.push({ when: new Date(r.created_at), pct: r.result === 'full' ? 100 : r.result === 'half' ? 50 : 0 }); return; } chm[r.chapter_id].rec.push({ when: new Date(r.created_at), res: r.result, pct: r.result === 'full' ? 100 : r.result === 'half' ? 50 : 0, topic: r.topic || '' }); });
     (kq.data || []).forEach((k) => { if (chm[k.chapter_id]) chm[k.chapter_id].ratings.push(k); });
     const list = Object.values(chm).map((o) => {
       const parts = [[o.ex, 40], [o.rec, 35], [o.hw, 25]].filter((p) => p[0].length);
@@ -741,13 +742,14 @@
       o.disp = o.tr ? o.tr.rating : (o.n >= 3 ? o.sys : null);
       o.lastAct = Math.max(0, ...[...o.ex, ...o.rec, ...o.hw].map((x) => x.when.getTime()));
       return o;
-    }).filter((o) => subjSet.has(o.c.subject) || o.n || o.tr).sort((a, b) => String(a.c.subject).localeCompare(String(b.c.subject), 'bn') || (a.c.position || 0) - (b.c.position || 0));
+    }); const matched = list.filter((o) => subjSet.has(o.c.subject) || o.n || o.tr); const list2 = (matched.length ? matched : list).sort((a, b) => String(a.c.subject).localeCompare(String(b.c.subject), 'bn') || (a.c.position || 0) - (b.c.position || 0));
     // attendance with class dates
+    const list_ = list2;
     const cids = [...new Set((aq.data || []).map((a) => a.class_id))];
     const { data: cls } = cids.length ? await sb.from('classes').select('id,starts_at').in('id', cids) : { data: [] };
     const cd = Object.fromEntries((cls || []).map((c) => [c.id, new Date(c.starts_at)]));
     const att = (aq.data || []).map((a) => ({ status: a.status, when: cd[a.class_id] || new Date(0) })).sort((x, y) => x.when - y.when);
-    return { list, att, subjects: [...new Set(list.map((o) => o.c.subject))] };
+    return { list: list_, att, loose, subjects: [...new Set(list_.map((o) => o.c.subject))] };
   }
 
   async function progressScreen(sidArg) {
@@ -761,10 +763,11 @@
     if (pgSub && !D.subjects.includes(pgSub)) pgSub = '';
     const L = D.list.filter((o) => !pgSub || o.c.subject === pgSub);
     const all = (k) => L.flatMap((o) => o[k]);
-    const hwA = all('hw'), recA = all('rec'), exA = all('ex');
+    const lf = (a) => a.filter((x) => !pgSub || x.subject === pgSub);
+    const hwA = [...all('hw'), ...lf(D.loose.hw)], recA = [...all('rec'), ...(pgSub ? [] : D.loose.rec)], exA = [...all('ex'), ...lf(D.loose.ex)];
     const nOf = (a) => a.length;
     const dispVals = L.map((o) => o.disp).filter((v) => v != null);
-    const overall = pgAvg(dispVals);
+    const overall = dispVals.length ? pgAvg(dispVals) : ([...hwA, ...recA, ...exA].length >= 3 ? pgWavg([...hwA, ...recA, ...exA]) : null);
     const sentence = overall == null ? t('sumNone') : overall >= 70 ? t('sumGood') : overall >= 45 ? t('sumMid') : t('sumLow');
     const tile = (lbl, items, att) => { const v = att != null ? att : pgWavg(items); const n = att != null ? D.att.length : items.length; const col = v == null || n < 3 ? '#9AA0A6' : lvCol(v);
       return `<div style="flex:1;text-align:center"><div class="muted" style="font-size:12px">${lbl}</div><div style="font-size:26px;font-weight:800;color:${col}">${v == null ? '—' : num(String(v)) + '%'}</div><div class="muted" style="font-size:11px">${n ? num(String(n)) + ' ' + t('pgTimes') : ''}</div></div>`; };
