@@ -26,7 +26,7 @@
   const toggle = (light) => `<div class="tog${light ? ' light' : ''}"><button class="${lang === 'bn' ? 'on' : ''}" onclick="__setLang('bn')">বাংলা</button><button class="${lang === 'en' ? 'on' : ''}" onclick="__setLang('en')">English</button></div>`;
   const BOOK = (w) => `<svg width="${w}" height="${w * 0.78}" viewBox="0 0 72 56" aria-label="logo"><path d="M36 12C30 7 18 5 6 8V46C18 43 30 45 36 50Z" fill="#fff"/><path d="M36 12C42 7 54 5 66 8V46C54 43 42 45 36 50Z" fill="#CFE0FF"/><path d="M13 18c6-1 11 0 16 2M13 26c6-1 11 0 16 2M13 34c6-1 11 0 16 2M59 18c-6-1-11 0-16 2M59 26c-6-1-11 0-16 2M59 34c-6-1-11 0-16 2" fill="none" stroke="#2B6FE0" stroke-width="2.2" stroke-linecap="round"/></svg>`;
 
-  const tabs = (on) => `<nav>${(me && (me.role === 'admin' || me.role === 'assistant') ? [['admin', '⚙', 'adminT'], ['hws', '✎', 'hsT']] : me && me.role === 'teacher' ? [['mine', '▶', 'mineT'], ['hws', '✎', 'hsT']] : [['home', '⌂', 'home'], ['classes', '▶', 'classes'], ['hw', '✎', 'hw'], ['batches', '☰', 'batches']]).map(([r, i, k]) => `<a href="#/${r}" class="${on === r ? 'on' : ''}"><b>${i}</b>${t(k)}</a>`).join('')}<a href="#/logout"><b>⎋</b>${t('logout')}</a></nav>`;
+  const tabs = (on) => `<nav>${(me && (me.role === 'admin' || me.role === 'assistant') ? [['admin', '⚙', 'adminT'], ['hws', '✎', 'hsT']] : me && me.role === 'teacher' ? [['mine', '▶', 'mineT'], ['hws', '✎', 'hsT']] : me && me.role === 'parent' ? [['progress', '📊', 'tabProg'], ['batches', '📅', 'schedT'], ['more', '⋯', 'more']] : [['home', '⌂', 'home'], ['batches', '☰', 'batches'], ['hw', '✎', 'hw'], ['progress', '📊', 'tabProg'], ['more', '⋯', 'more']]).map(([r, i, k]) => `<a href="#/${r}" class="${on === r ? 'on' : ''}"><b>${i}</b>${t(k)}</a>`).join('')}${me && (me.role === 'student' || me.role === 'parent') ? '' : `<a href="#/logout"><b>⎋</b>${t('logout')}</a>`}</nav>`;
   const top = (title, sub, back, av) => `<div class="top"><div class="row">${back ? `<a href="#/${back}" style="color:#C9D3F0;text-decoration:none;font-weight:600">‹ ${t('back')}</a>` : ''}<div class="sp"></div>${toggle()}</div>${av ? `<div class="row" style="gap:12px;align-items:center">${av}<div>` : ''}<h1>${esc(title)}</h1>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}${av ? '</div></div>' : ''}</div>`;
   const avatar = (p, size, edit) => {
     const s = size || 48; const ini = esc(((p && p.full_name) || '?').trim().charAt(0).toUpperCase());
@@ -110,20 +110,22 @@
   async function home() {
     $app.innerHTML = top(`${t('hello')}, ${me.full_name}`, me.student_code || '') + `<main>${t('loading')}</main>${tabs('home')}`;
     const start = new Date(); start.setHours(0, 0, 0, 0); const end = new Date(start.getTime() + 864e5);
-    const [cl, hw, subs] = await Promise.all([
+    const [cl, hw, subs, nx, ex] = await Promise.all([
       sb.from('classes').select('*').gte('starts_at', start.toISOString()).lt('starts_at', end.toISOString()).order('starts_at'),
       sb.from('homeworks').select('*').order('due_at').limit(20),
-      sb.from('submissions').select('homework_id,status').eq('student_id', me.id)]);
+      sb.from('submissions').select('homework_id,status').eq('student_id', me.id),
+      sb.from('classes').select('*').neq('status', 'cancelled').gte('starts_at', new Date().toISOString()).order('starts_at').limit(1),
+      sb.from('classes').select('*').is('slot_id', null).neq('status', 'cancelled').gte('starts_at', new Date().toISOString()).lte('starts_at', new Date(Date.now() + 3 * 864e5).toISOString()).order('starts_at')]);
     const sm = Object.fromEntries((subs.data || []).map((s) => [s.homework_id, s]));
     const { data: myEn } = await sb.from('enrollments').select('id').eq('student_id', me.id).eq('status', 'approved').limit(1);
     const hasBatch = !!(myEn && myEn.length);
     const pend = (hw.data || []).filter((h) => !sm[h.id] && new Date(h.due_at) > new Date()).slice(0, 3);
     $app.innerHTML = top(`${t('hello')}, ${me.full_name}`, me.role === 'teacher' ? (me.subject || '') : [me.student_code, me.class_level ? (me.class_level === 'admission' ? t('admissionOpt') : t('classWord') + ' ' + num(me.class_level)) : ''].filter(Boolean).join(' · '), null, avatar(me, 52, true)) + `<main>
-      ${hasBatch ? '' : `<a href="#/batches" class="card" style="text-decoration:none;color:inherit;background:var(--soft);border-color:#C9D8F6"><b style="color:var(--blue)">${t('joinPrompt')} ›</b></a>`}
+      ${hasBatch ? '' : `<a href="#/findbatch" class="card" style="text-decoration:none;color:inherit;background:var(--soft);border-color:#C9D8F6"><b style="color:var(--blue)">${t('joinPrompt')} ›</b></a>`}
       <a href="#/progress" class="card" style="text-decoration:none;color:inherit"><b>${t('pgT')} ›</b><div class="muted">${t('pgSub')}</div></a>
-      <a href="#/faculty" class="card" style="text-decoration:none;color:inherit"><b>${t('tabFaculty')} ›</b><div class="muted">${t('facSub')}</div></a>
       ${me.fee_due ? `<div class="card" style="background:#FDF0DC;border-color:#F3D9A8"><b style="color:#7A3A06">${t('feeDue')}</b></div>` : ''}
-      <div class="card"><h3>${t('liveNow')}</h3>${(cl.data || []).length ? cl.data.map((c) => `<div class="row" style="margin:8px 0"><div class="sp"><b>${esc(c.title)}</b><div class="muted">${fmt(c.starts_at, { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Dhaka' })}</div></div>${c.status === 'cancelled' ? pill('p-bad', 'cancelledW') : c.meet_url ? `<a class="pill p-blue" style="text-decoration:none" href="${esc(c.meet_url)}" target="_blank" rel="noopener">${t('join')}</a>` : ''}</div>`).join('') : `<div class="muted">${t('noClass')}</div>`}</div>
+      ${(ex.data || []).length ? `<a href="#/batches" class="card" style="display:block;text-decoration:none;color:inherit;background:#FDF0DC;border-color:#F3D9A8;margin-bottom:10px"><b style="color:#7A3A06">${t('newExtra')} ›</b>${ex.data.slice(0, 2).map((c) => `<div class="muted">${esc(c.title)} · ${dayT(c.starts_at)} ${hm(c.starts_at)}</div>`).join('')}</a>` : ''}
+      <div class="card"><h3>${t('liveNow')}</h3>${(cl.data || []).length ? cl.data.map((c) => clRow(c, false)).join('') : `<div class="muted">${t('noClass')}</div>${(nx.data || [])[0] ? `<div style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px"><div class="muted" style="font-weight:700">${t('nextClass')}</div>${clRow(nx.data[0], true)}</div>` : ''}`}</div>
       <div class="card"><h3>${t('due')}</h3>${pend.length ? pend.map((h) => `<a href="#/submit/${h.id}" style="text-decoration:none;color:inherit;display:flex;justify-content:space-between;margin:8px 0"><div><b>${esc(h.title)}</b><div class="muted">${esc(h.subject || '')} · ${fmt(h.due_at)}</div></div><span class="pill p-warn">${t('pending')}</span></a>`).join('') : `<div class="muted">${t('noHw')}</div>`}</div></main>${tabs('home')}`;
     const avin = document.getElementById('avin');
     if (avin) avin.onchange = async () => { if (!avin.files[0]) return; const ok = await uploadAvatar(me.id, avin.files[0]); if (ok) { await boot(); home(); } else alert(t('err')); };
@@ -252,7 +254,7 @@
       btn.disabled = false;
       await boot();
       if (!me) { err.textContent = 'Profile error: ' + (window.__bootErr || 'unknown'); return; }
-      location.hash = me.role === 'student' ? '#/batches' : '#/home';
+      location.hash = me.role === 'student' ? '#/findbatch' : '#/home';
     };
   }
 
@@ -433,7 +435,7 @@
         <div class="muted">${fmt(cl.starts_at)} ${!cancelled ? `<a class="pill p-ok" style="text-decoration:none" href="#/live/${cl.id}">${t('lvOpen')}</a>` : ''}</div><div class="muted">${t('teacherLbl')}: ${esc(byId[s.teacher_id] ? byId[s.teacher_id].full_name : '—')}</div>${s.need_sub && s.leave_reason ? `<div class="muted">${t('leaveWhy')}: ${esc(s.leave_reason)}</div>` : ''}</div></div>
         ${cancelled ? `<div style="margin-top:8px"><button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit" onclick="__o('rx','${cl.id}')">${t('restore')}</button></div>` : `<div style="display:flex;gap:6px;margin-top:8px;align-items:center"><select id="sub-${cl.id}" style="height:38px;flex:1"><option value="">${t('pickSub')}</option>${teachers.map((p) => `<option value="${p.id}">${esc(p.full_name)}${busy(cl, p.id) ? ' — ' + t('busyW') : ''}</option>`).join('')}</select>
           <button class="pill p-ok" style="border:0;cursor:pointer;font-family:inherit" onclick="__o('sub','${cl.id}')">${t('assignSub')}</button><button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit" onclick="__o('cx','${cl.id}')">${t('cancelClass')}</button></div>`}</div>`; }).join('');
-    $app.innerHTML = head() + `<main>${bar}${list || `<div class="muted">${t('noClassesYet')}</div>`}</main>${tabs('admin')}`;
+    $app.innerHTML = head() + `<main>${bar}<a href="#/extra" class="card" style="display:block;text-decoration:none;color:var(--blue);font-weight:700;margin-bottom:10px">＋ ${t('extraT')} ›</a>${list || `<div class="muted">${t('noClassesYet')}</div>`}</main>${tabs('admin')}`;
   }
 
   // ---- Chapters (class -> subject -> chapter list) ----
@@ -525,7 +527,7 @@
       return `<div class="card"><b>${esc(cl.title)}</b> ${cancelled ? pill('p-bad', 'cancelledW') : ''}${s.need_sub ? ' ' + pill('p-warn', 'needSub') : ''}<div class="muted">${fmt(cl.starts_at)}</div>
         <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${!cancelled ? `<a class="pill p-ok" style="text-decoration:none" href="#/live/${cl.id}">${t('lvOpen')}</a>` : ''}${cl.meet_url && !cancelled ? `<a class="pill p-blue" style="text-decoration:none" href="${esc(cl.meet_url)}" target="_blank" rel="noopener">${t('join')}</a>` : ''}
         ${!s.sub_confirmed ? `<button class="pill p-ok" style="border:0;cursor:pointer;font-family:inherit" onclick="__t('take','${cl.id}')">${t('takeIt')}</button>` : (!s.need_sub && !cancelled ? `<button class="pill p-warn" style="border:0;cursor:pointer;font-family:inherit" onclick="__t('leave','${cl.id}')">${t('cantTake')}</button>` : '')}</div></div>`; }).join('');
-    $app.innerHTML = top(t('mineT'), me.full_name, null, avatar(me, 44, true)) + `<main>${list || `<div class="card muted">${t('noMine')}</div>`}</main>${tabs('mine')}`;
+    $app.innerHTML = top(t('mineT'), me.full_name, null, avatar(me, 44, true)) + `<main><a href="#/extra" class="card" style="display:block;text-decoration:none;color:var(--blue);font-weight:700;margin-bottom:10px">＋ ${t('extraT')} ›</a>${list || `<div class="card muted">${t('noMine')}</div>`}</main>${tabs('mine')}`;
     const avin = document.getElementById('avin');
     if (avin) avin.onchange = async () => { if (!avin.files[0]) return; const ok = await uploadAvatar(me.id, avin.files[0]); if (ok) { await boot(); mineScreen(); } else alert(t('err')); };
     window.__t = async (act, id) => {
@@ -895,8 +897,8 @@
   }
 
   let bClass = null;
-  async function batchesScreen() {
-    $app.innerHTML = top(t('batchesT'), '') + `<main>${t('loading')}</main>${tabs('batches')}`;
+  async function findBatchScreen() {
+    $app.innerHTML = top(t('batchesT'), '', 'batches') + `<main>${t('loading')}</main>${tabs('batches')}`;
     const [b, en, sch] = await Promise.all([sb.from('batches').select('*').eq('status', 'active').order('created_at'), sb.from('enrollments').select('*').eq('student_id', me.id), sb.rpc('batch_schedule')]);
     const em = Object.fromEntries((en.data || []).map((e) => [e.batch_id, e]));
     const sched = {}; ((sch && sch.data) || []).forEach((r) => { (sched[r.batch_id] = sched[r.batch_id] || []).push(r); });
@@ -912,18 +914,121 @@
       ${x.description ? `<div class="muted" style="margin:8px 0">${esc(x.description)}</div>` : ''}${schedTxt(x.id) ? `<div class="muted">${t('schedLbl')}: <b style="color:var(--ink)">${esc(schedTxt(x.id))}</b></div>` : ''}${x.fee ? `<div class="muted">${t('monthly')}: <b style="color:var(--ink)">৳ ${num(x.fee)}</b></div>` : ''}<div style="margin-top:10px">${act(x)}</div></div>`;
     const chips = CLASS_KEYS.map((k) => `<button onclick="__bc('${k}')" style="flex:none;border:0;border-radius:999px;padding:8px 14px;font:700 13px inherit;font-family:inherit;cursor:pointer;${bClass === k ? 'background:var(--blue);color:#fff' : (me.class_level === k ? 'background:#DCE8FF;color:var(--blue)' : 'background:#E3E8F3;color:var(--ink)')}">${clsName(k)}</button>`).join('');
     const other = bClass ? all.filter((x) => x.class_level === bClass) : [];
-    $app.innerHTML = top(t('batchesT'), '') + `<main>
+    $app.innerHTML = top(t('batchesT'), '', 'batches') + `<main>
       <h3 style="margin:4px 0 8px">${t('forYou')}</h3>${forMe.length ? forMe.map(card).join('') : `<div class="muted">${t('noBatch')}</div>`}
       <h3 style="margin:16px 0 8px">${t('allClassBatches')}</h3><div style="display:flex;gap:6px;overflow-x:auto;margin-bottom:12px">${chips}</div>
       ${bClass ? (other.length ? other.map(card).join('') : `<div class="muted">${t('noBatch')}</div>`) : ''}</main>${tabs('batches')}`;
-    window.__bc = (k) => { bClass = bClass === k ? null : k; batchesScreen(); };
-    window.__join = async (id) => { const { error } = await sb.from('enrollments').insert({ student_id: me.id, batch_id: id }); if (error && error.code !== '23505') { alert(t('err')); return; } batchesScreen(); };
+    window.__bc = (k) => { bClass = bClass === k ? null : k; findBatchScreen(); };
+    window.__join = async (id) => { const { error } = await sb.from('enrollments').insert({ student_id: me.id, batch_id: id }); if (error && error.code !== '23505') { alert(t('err')); return; } findBatchScreen(); };
     window.__share = async (id) => {
       const x = all.find((y) => y.id === id); if (!x) return;
       const text = `${x.subject || x.name}${x.class_level ? ' (' + clsName(x.class_level) + ')' : ''}${x.fee ? ' · ৳' + num(x.fee) : ''}${schedTxt(id) ? ' · ' + schedTxt(id) : ''}\n${t('brandLine')}`;
       try { if (navigator.share) { await navigator.share({ title: t('brandLine'), text, url: location.origin }); return; } await navigator.clipboard.writeText(text + '\n' + location.origin); alert(t('copied')); } catch (e) {}
     };
   }
+
+  // ================= Student: batch tab, batch page, today's classes, more =================
+  const kidId = async () => { if (me.role !== 'parent') return me.id; const { data } = await sb.from('profiles').select('id').eq('parent_of', me.id).limit(1); return data && data[0] ? data[0].id : null; };
+  const isExtra = (c) => !c.slot_id;
+  const hm = (iso) => fmt(iso, { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Dhaka' });
+  const dayT = (iso) => fmt(iso, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Dhaka' });
+  const classEnd = (c) => (c.ends_at ? new Date(c.ends_at) : new Date(new Date(c.starts_at).getTime() + 36e5));
+  // join button: grey before the window, green from 30 min before start until end
+  const joinBtn = (c) => {
+    if (c.status === 'cancelled') return pill('p-bad', 'cancelledW');
+    const now = Date.now(), st = new Date(c.starts_at).getTime();
+    if (now > classEnd(c).getTime()) return c.record_url ? `<a class="pill p-ok" style="text-decoration:none" href="${esc(c.record_url)}" target="_blank" rel="noopener">${t('watchRec')}</a>` : '';
+    if (now >= st - 30 * 60000) return c.meet_url ? `<a class="btn" style="display:inline-block;height:auto;padding:10px 18px;font-size:15px;text-decoration:none;background:var(--ok)" href="${esc(c.meet_url)}" target="_blank" rel="noopener">${t('joinNow')}</a>` : `<span class="pill p-warn">${t('noLinkYet')}</span>`;
+    return `<span class="pill" style="background:#E3E8F3;color:var(--muted)">${t('startsAt')} ${hm(c.starts_at)}</span>`;
+  };
+  const clTag = (c) => (c.status === 'cancelled' ? '' : isExtra(c) ? ' ' + pill('p-warn', 'extraCls') : '');
+  const clRow = (c, showDay) => `<div class="row" style="margin:10px 0"><div class="sp"><b>${esc(c.title)}</b>${clTag(c)}<div class="muted">${showDay ? dayT(c.starts_at) + ' · ' : ''}${hm(c.starts_at)}</div></div>${joinBtn(c)}</div>`;
+
+  async function myBatchList() {
+    const sid = await kidId(); if (!sid) return { ids: [], batches: [], sid: null };
+    const { data: en } = await sb.from('enrollments').select('batch_id').eq('student_id', sid).eq('status', 'approved');
+    const ids = (en || []).map((x) => x.batch_id);
+    const { data: b } = ids.length ? await sb.from('batches').select('*').in('id', ids) : { data: [] };
+    return { ids, batches: b || [], sid };
+  }
+  const schedOf = (rows) => (rows || []).slice().sort((x, y) => DAY_ORDER.indexOf(+x.day) - DAY_ORDER.indexOf(+y.day) || toMin(x.start_time) - toMin(y.start_time));
+  const schedDays = (rows) => { const r = schedOf(rows); return r.length ? `${[...new Set(r.map((x) => dayName(x.day)))].join(', ')} · ${fmtT(r[0].start_time)}` : ''; };
+
+  async function myBatchesScreen() {
+    const isKid = me.role === 'parent';
+    $app.innerHTML = top(t(isKid ? 'schedT' : 'batches'), '') + `<main>${t('loading')}</main>${tabs('batches')}`;
+    const [mb, sch] = await Promise.all([myBatchList(), sb.rpc('batch_schedule')]);
+    const sched = {}; ((sch && sch.data) || []).forEach((r) => { (sched[r.batch_id] = sched[r.batch_id] || []).push(r); });
+    const { data: ex } = mb.ids.length ? await sb.from('classes').select('batch_id,slot_id,status,starts_at').in('batch_id', mb.ids).is('slot_id', null).neq('status', 'cancelled').gte('starts_at', new Date().toISOString()).lte('starts_at', new Date(Date.now() + 7 * 864e5).toISOString()) : { data: [] };
+    const exSet = new Set((ex || []).map((x) => x.batch_id));
+    const card = (x) => `<a href="#/batch/${x.id}" class="card" style="display:block;text-decoration:none;color:inherit;margin-bottom:10px"><div class="row"><div class="sp"><b style="font-size:16px">${esc(x.subject || x.name)}</b><div class="muted">${esc(x.name)}${x.class_level ? ' · ' + clsName(x.class_level) : ''}</div></div>${exSet.has(x.id) ? pill('p-warn', 'extraCls') : '<span class="muted">›</span>'}</div>${schedDays(sched[x.id]) ? `<div class="muted" style="margin-top:6px">${esc(schedDays(sched[x.id]))}</div>` : ''}</a>`;
+    $app.innerHTML = top(t(isKid ? 'schedT' : 'batches'), '') + `<main>${mb.batches.length ? mb.batches.map(card).join('') : `<div class="muted" style="margin:8px 0">${t('noMyBatch')}</div>`}
+      ${isKid ? '' : `<a href="#/findbatch" class="card" style="display:block;text-decoration:none;color:var(--blue);font-weight:700;margin-top:6px">＋ ${t('findBatch')} ›</a>`}</main>${tabs('batches')}`;
+  }
+
+  async function batchPage(id) {
+    $app.innerHTML = top('', '', 'batches') + `<main>${t('loading')}</main>${tabs('batches')}`;
+    const nowIso = new Date().toISOString();
+    const [bq, sch, up, past, hw] = await Promise.all([
+      sb.from('batches').select('*').eq('id', id).maybeSingle(), sb.rpc('batch_schedule'),
+      sb.from('classes').select('*').eq('batch_id', id).gte('starts_at', new Date(Date.now() - 36e5).toISOString()).lte('starts_at', new Date(Date.now() + 7 * 864e5).toISOString()).order('starts_at'),
+      sb.from('classes').select('*').eq('batch_id', id).lt('starts_at', nowIso).not('record_url', 'is', null).order('starts_at', { ascending: false }).limit(10),
+      sb.from('homeworks').select('*').eq('batch_id', id).order('due_at', { ascending: false }).limit(5)]);
+    const b = bq.data; if (!b) { location.hash = '#/batches'; return; }
+    const rows = ((sch && sch.data) || []).filter((r) => r.batch_id === id);
+    const cls = (up.data || []).filter((c) => classEnd(c).getTime() > Date.now() || c.status === 'cancelled');
+    const live = cls.filter((c) => c.status !== 'cancelled');
+    const next = live[0], after = live[1];
+    const nextCard = next ? `<div class="card" style="border-color:#BFD3F7;background:var(--soft)"><div class="muted" style="font-weight:700">${t('nextClass')}${clTag(next)}</div><div class="row" style="margin-top:8px"><div class="sp"><b style="font-size:17px">${esc(next.title)}</b><div class="muted">${dayT(next.starts_at)} · ${hm(next.starts_at)}</div></div>${joinBtn(next)}</div>${after ? `<div class="muted" style="margin-top:10px;border-top:1px solid #C9D8F6;padding-top:8px">${t('afterThat')}: ${dayT(after.starts_at)} · ${hm(after.starts_at)}${clTag(after)}</div>` : ''}</div>` : `<div class="card muted">${t('noNextClass')}</div>`;
+    const canc = cls.filter((c) => c.status === 'cancelled');
+    $app.innerHTML = top(b.subject || b.name, [b.name, b.class_level ? clsName(b.class_level) : ''].filter(Boolean).join(' · '), 'batches') + `<main>
+      ${nextCard}
+      ${canc.length ? canc.map((c) => `<div class="card row" style="margin-top:10px"><div class="sp"><b>${esc(c.title)}</b><div class="muted">${dayT(c.starts_at)} · ${hm(c.starts_at)}</div></div>${joinBtn(c)}</div>`).join('') : ''}
+      ${rows.length ? `<div class="card" style="margin-top:10px"><div class="muted" style="font-weight:700">${t('weekSched')}</div>${schedOf(rows).map((r) => `<div class="row" style="margin-top:6px"><div class="sp">${dayName(r.day)}</div><b>${fmtT(r.start_time)}</b></div>`).join('')}</div>` : ''}
+      ${(hw.data || []).length ? `<h3 style="margin:16px 0 8px">${t('batchHw')}</h3>${hw.data.map((h) => `<a href="#/submit/${h.id}" class="card row" style="text-decoration:none;color:inherit;margin-bottom:8px"><div class="sp"><b>${esc(h.title)}</b><div class="muted">${fmt(h.due_at)}</div></div><span class="muted">›</span></a>`).join('')}` : ''}
+      ${(past.data || []).length ? `<h3 style="margin:16px 0 8px">${t('recordings')}</h3>${past.data.map((c) => `<div class="card row" style="margin-bottom:8px"><div class="sp"><b>${esc(c.title)}</b><div class="muted">${dayT(c.starts_at)}</div></div><a class="pill p-ok" style="text-decoration:none" href="${esc(c.record_url)}" target="_blank" rel="noopener">${t('watchRec')}</a></div>`).join('')}` : ''}
+    </main>${tabs('batches')}`;
+  }
+
+  async function moreScreen() {
+    $app.innerHTML = top(t('more'), me.full_name, null, avatar(me, 52, true)) + `<main>
+      ${me.fee_due ? `<div class="card" style="background:#FDF0DC;border-color:#F3D9A8;margin-bottom:10px"><b style="color:#7A3A06">${t('feeDue')}</b></div>` : ''}
+      <a href="#/faculty" class="card" style="display:block;text-decoration:none;color:inherit;margin-bottom:10px"><b>${t('tabFaculty')} ›</b><div class="muted">${t('facSub')}</div></a>
+      <div class="card" style="margin-bottom:10px"><div class="muted" style="margin-bottom:8px">${t('langLbl')}</div>${toggle(true)}</div>
+      <a href="#/logout" class="card" style="display:block;text-decoration:none;color:var(--bad);font-weight:700">⎋ ${t('logout')}</a></main>${tabs('more')}`;
+    const avin = document.getElementById('avin');
+    if (avin) avin.onchange = async () => { if (!avin.files[0]) return; const ok = await uploadAvatar(me.id, avin.files[0]); if (ok) { await boot(); moreScreen(); } else alert(t('err')); };
+  }
+
+  // Extra (out-of-schedule) class: teacher / assistant / admin
+  async function extraScreen() {
+    if (!(me.role === 'teacher' || me.role === 'admin' || me.role === 'assistant')) { location.hash = '#/home'; return; }
+    const back = me.role === 'teacher' ? 'mine' : 'admin';
+    $app.innerHTML = top(t('extraT'), '', back) + `<main>${t('loading')}</main>${tabs(back)}`;
+    const { data: bs } = await sb.from('batches').select('id,name,subject').eq('status', 'active').order('created_at');
+    const d = new Date(Date.now() + 36e5); d.setMinutes(0, 0, 0); const loc = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    $app.innerHTML = top(t('extraT'), t('extraSub'), back) + `<main><div class="card">
+      <label class="muted">${t('batchLbl')}</label><select id="xb" style="width:100%;height:46px;margin:4px 0 10px">${(bs || []).map((b) => `<option value="${b.id}">${esc(b.subject || b.name)} — ${esc(b.name)}</option>`).join('')}</select>
+      <label class="muted">${t('titleLbl')}</label><input id="xt" style="width:100%;height:46px;margin:4px 0 10px" placeholder="${t('extraTitlePh')}">
+      <label class="muted">${t('whenLbl')}</label><input id="xw" type="datetime-local" value="${loc}" style="width:100%;height:46px;margin:4px 0 10px">
+      <label class="muted">${t('minsLbl')}</label><input id="xm" type="number" value="60" style="width:100%;height:46px;margin:4px 0 10px">
+      <label class="muted">${t('meetLbl')}</label><input id="xu" placeholder="https://meet.google.com/…" style="width:100%;height:46px;margin:4px 0 12px">
+      <div id="xe" style="color:var(--bad);margin-bottom:8px"></div><button class="btn" id="xg">${t('extraGo')}</button></div></main>${tabs(back)}`;
+    document.getElementById('xg').onclick = async () => {
+      const e = document.getElementById('xe'); e.textContent = '';
+      const bid = document.getElementById('xb').value, w = document.getElementById('xw').value, mins = Math.max(10, +document.getElementById('xm').value || 60);
+      const bt = (bs || []).find((x) => x.id === bid); const title = document.getElementById('xt').value.trim() || (bt ? (bt.subject || bt.name) : '');
+      if (!bid || !w) { e.textContent = t('fillAll'); return; }
+      const st = new Date(w); if (isNaN(st) || st.getTime() < Date.now() - 6e4) { e.textContent = t('pastTime'); return; }
+      const url = document.getElementById('xu').value.trim();
+      const { data: row, error } = await sb.from('classes').insert({ batch_id: bid, title, starts_at: st.toISOString(), ends_at: new Date(st.getTime() + mins * 60000).toISOString(), meet_url: url || null, status: 'scheduled' }).select('id').maybeSingle();
+      if (error || !row) { e.textContent = t('err') + (error ? ' — ' + error.message : ''); return; }
+      if (me.role === 'teacher') { const r = await sb.from('class_staff').insert({ class_id: row.id, teacher_id: me.id, sub_confirmed: true }); if (r.error) await sb.from('class_staff').insert({ class_id: row.id, teacher_id: me.id }); }
+      alert(t('extraDone')); location.hash = '#/' + back;
+    };
+  }
+
+  // Student: find / request new batches (old batches screen)
 
   // ---------- Router ----------
   async function boot() {
@@ -949,15 +1054,20 @@
       if (r === 'admin') { if (me.role !== 'admin' && me.role !== 'assistant') { location.hash = '#/home'; return; } return await adminScreen(); }
       if (r === 'home' && (me.role === 'admin' || me.role === 'assistant')) { location.hash = '#/admin'; return; }
       if (r === 'home' && me.role === 'teacher') { location.hash = '#/mine'; return; }
+      if (r === 'home' && me.role === 'parent') { location.hash = '#/progress'; return; }
       if (r === 'mine') return await mineScreen();
       if (r === 'hws') { hsView = ''; return await hwStaffScreen(); }
       if (r === 'live') return await liveScreen(id);
       if (r === 'faculty') return await facultyScreen();
       if (r === 'progress') return await progressScreen(id);
       if (r === 'home') return await home();
-      if (r === 'classes') return await classesScreen();
+      if (r === 'classes') { location.hash = '#/batches'; return; }
+      if (r === 'more') return await moreScreen();
+      if (r === 'batch') return await batchPage(id);
+      if (r === 'findbatch') return await findBatchScreen();
+      if (r === 'extra') return await extraScreen();
       if (r === 'hw') return await hwList();
-      if (r === 'batches') return await batchesScreen();
+      if (r === 'batches') return await myBatchesScreen();
       if (r === 'submit') return await submitScreen(id);
       if (r === 'result') return await result(id);
       location.hash = '#/home';
