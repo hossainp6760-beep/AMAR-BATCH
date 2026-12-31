@@ -543,7 +543,7 @@
 
   // ================= Live class room (Meet-style): attendance + recitation =================
   const REC = { full: 1, half: 0.5, none: -1 };
-  let liveChap = '', liveSel = null;
+  let liveChap = '', liveSel = null, liveTopic = '', topicList = [];
   async function liveScreen(id) {
     if (!me || !['teacher', 'admin', 'assistant'].includes(me.role)) { location.hash = '#/home'; return; }
     const back = me.role === 'teacher' ? 'mine' : 'admin';
@@ -582,6 +582,7 @@
         <div class="lv-h">${t('lvAtt')}</div>
         <div class="lv-row">${['present', 'late', 'absent'].map((k) => `<button class="lv-b ${att[sel.id] === k ? 'on' : ''}" style="--c:${ringC[k]}" onclick="__lv('att','${sel.id}','${k}')">${t({ present: 'lvPresent', late: 'lvLate', absent: 'lvAbsent' }[k])}</button>`).join('')}</div>
         <div class="lv-h">${t('lvRec')}${liveChap && chaps.find((c) => c.id === liveChap) ? ' · ' + esc(chaps.find((c) => c.id === liveChap).name) : ''}</div>
+        <input id="lvtp" list="lvtl" value="${esc(liveTopic)}" oninput="__lvt(this.value)" placeholder="${t('topicPh')}" style="margin:6px 0 8px;background:#303134;color:#E8EAED;border:1px solid #5F6368;height:44px"><datalist id="lvtl">${topicList.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
         <div class="lv-row"><button class="lv-b big" style="--c:#34A853" onclick="__lv('rec','${sel.id}','full')">✅ ${t('lvFull')}</button><button class="lv-b big" style="--c:#FBBC04" onclick="__lv('rec','${sel.id}','half')">◐ ৫০%</button><button class="lv-b big" style="--c:#EA4335" onclick="__lv('rec','${sel.id}','none')">❌ ${t('lvNone')}</button></div>
         ${mineSel.length ? `<div class="row" style="margin-top:10px;align-items:center"><div class="sp" style="font-size:18px">${mineSel.map(ico).join(' ')}</div><button class="lv-b" style="flex:none;padding:0 16px" onclick="__lv('undo','${sel.id}')">↩ ${t('lvUndo')}</button></div>` : ''}</div>` : '';
       $app.innerHTML = `<div class="lv"><div class="lv-bar"><a href="#/${back}" class="lv-back">‹ ${t('back')}</a><div class="sp" style="min-width:0"><div class="lv-t">${esc(cl.title)}</div><div class="lv-s">${fmt(cl.starts_at)}${b ? ' · ' + esc(b.name) : ''}</div></div>${cl.meet_url ? `<a class="lv-meet" href="${esc(cl.meet_url)}" target="_blank" rel="noopener">📹 ${t('lvMeet')}</a>` : ''}</div>
@@ -591,13 +592,14 @@
         ${sel ? '' : `<div class="lv-ctl"><div class="lv-cnt">${t('lvAtt')} ${num(String(marked))}/${num(String(studs.length))}${done ? ' ✓' : ''}</div><button class="lv-b" onclick="__lv('all')">${t('lvAll')}</button><button class="lv-b" style="--c:#8AB4F8" onclick="__lv('submit')">${t('lvSubmit')}</button></div>`}${sheet}</div>`;
       window.scrollTo(0, y);
     };
+    window.__lvt = (v) => { liveTopic = v; };
     window.__lv = async (act, sid, val) => {
       let e = null;
-      if (act === 'chap') { liveChap = sid; if (liveSel) draw(); return; }
+      if (act === 'chap') { liveChap = sid; liveTopic = ''; topicList = []; if (sid) { const tq = await sb.from('recitations').select('topic').eq('chapter_id', sid).not('topic', 'is', null).limit(300); topicList = [...new Set((tq.data || []).map((x) => x.topic).filter(Boolean))]; } if (liveSel) draw(); return; }
       if (act === 'sel') { liveSel = sid || null; return draw(); }
       if (act === 'att') { e = (await sb.from('attendance').upsert({ class_id: id, student_id: sid, status: val, marked_by: me.id }, { onConflict: 'class_id,student_id' })).error; if (!e) att[sid] = val; }
       else if (act === 'all') { const rows = studs.filter((s) => !att[s.id]).map((s) => ({ class_id: id, student_id: s.id, status: 'present', marked_by: me.id })); if (rows.length) { e = (await sb.from('attendance').upsert(rows, { onConflict: 'class_id,student_id' })).error; if (!e) rows.forEach((r) => { att[r.student_id] = 'present'; }); } }
-      else if (act === 'rec') { const row = { class_id: id, student_id: sid, chapter_id: liveChap || null, result: val, score: REC[val], asked_by: me.id }; const r = await sb.from('recitations').insert(row).select().single(); e = r.error; if (!e && r.data) recs.push(r.data); }
+      else if (act === 'rec') { const row = { class_id: id, student_id: sid, chapter_id: liveChap || null, result: val, score: REC[val], asked_by: me.id, topic: (liveChap && liveTopic.trim()) || null }; const r = await sb.from('recitations').insert(row).select().single(); e = r.error; if (!e && r.data) recs.push(r.data); }
       else if (act === 'undo') { const last = recs.filter((r) => r.student_id === sid).pop(); if (last) { e = (await sb.from('recitations').delete().eq('id', last.id)).error; if (!e) recs = recs.filter((r) => r.id !== last.id); } }
       else if (act === 'submit') {
         const miss = studs.filter((s) => !att[s.id]);
@@ -692,66 +694,155 @@
 
   // ================= Progress dashboard (student / parent / staff) =================
   const pgCol = (v) => (v >= 75 ? '#0F7B55' : v >= 50 ? '#E8A100' : '#E5484D');
-  function pgLine(labels, series) {
-    const W = 320, H = 150, L = 30, R = 10, T = 10, B = 26, iw = W - L - R, ih = H - T - B;
-    const x = (i) => L + (labels.length < 2 ? iw / 2 : (iw * i) / (labels.length - 1)), y = (v) => T + ih - (ih * v) / 100;
-    const grid = [0, 50, 100].map((g) => `<line x1="${L}" x2="${W - R}" y1="${y(g)}" y2="${y(g)}" stroke="#E3E8F3"/><text x="${L - 4}" y="${y(g) + 4}" font-size="10" text-anchor="end" fill="#5B6785">${num(String(g))}</text>`).join('');
-    const xl = labels.map((l, i) => `<text x="${x(i)}" y="${H - 8}" font-size="10" text-anchor="middle" fill="#5B6785">${esc(l)}</text>`).join('');
-    const lines = series.map((s) => { let d = '', dots = ''; s.vals.forEach((v, i) => { if (v == null) return; d += (d ? 'L' : 'M') + x(i) + ' ' + y(v) + ' '; dots += `<circle cx="${x(i)}" cy="${y(v)}" r="3.5" fill="${s.color}"/>`; }); return `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2.5" stroke-linejoin="round"/>${dots}`; }).join('');
-    return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${grid}${xl}${lines}</svg>`;
-  }
-  async function progressScreen(sidArg) {
-    const staff = ['teacher', 'admin', 'assistant'].includes(me.role);
-    const back = staff ? 'hws' : 'home';
-    $app.innerHTML = top(t('pgT'), '', back) + `<main>${t('loading')}</main>${tabs(staff ? 'hws' : 'home')}`;
-    let sid = sidArg || me.id, stu = me;
-    if (me.role === 'parent') { const { data: k } = await sb.from('profiles').select('*').eq('parent_of', me.id).maybeSingle(); if (!k) { $app.innerHTML = top(t('pgT'), '', back) + `<main><div class="card muted">${t('pgNoData')}</div></main>${tabs('home')}`; return; } sid = k.id; stu = k; }
-    else if (staff && sidArg) { const { data: p } = await sb.from('profiles').select('*').eq('id', sidArg).maybeSingle(); if (p) stu = p; }
+  // ================= Progress v2 (student / parent / staff) =================
+  const LV = [[85, 'Excellent', 'lvExc', '#12805C'], [60, 'Good', 'lvGood', '#4C9A62'], [40, 'Average', 'lvAvg', '#D97706'], [0, 'Weak', 'lvWeak', '#C62828']];
+  const pgLevel = (p) => (p == null ? null : LV.find((l) => p >= l[0]));
+  const lvPill = (p) => { const l = pgLevel(p); return l ? `<span class="pill" style="background:${l[3]}1F;color:${l[3]}">${l[1]}</span>` : `<span class="pill" style="background:#EEEEF0;color:var(--muted)">${t('lvNA')}</span>`; };
+  const lvCol = (p) => { const l = pgLevel(p); return l ? l[3] : '#9AA0A6'; };
+  const dm = (d) => fmt(d, { day: 'numeric', month: 'short', timeZone: 'Asia/Dhaka' });
+  const pgAvg = (a) => (a.length ? Math.round(a.reduce((s, v) => s + v, 0) / a.length) : null);
+  // recent results count double (last 5), so improvement shows quickly
+  const pgWavg = (items) => { if (!items.length) return null; const s = items.slice().sort((x, y) => x.when - y.when); let num_ = 0, den = 0; s.forEach((x, i) => { const w = i >= s.length - 5 ? 2 : 1; num_ += x.pct * w; den += w; }); return Math.round(num_ / den); };
+  let pgSub = '', pgWk = -1;
+
+  async function pgLoad(sid, stu) {
     const { data: en } = await sb.from('enrollments').select('batch_id').eq('student_id', sid).eq('status', 'approved');
     const bids = (en || []).map((e) => e.batch_id);
-    const [hq, sq, rq, aq] = await Promise.all([
-      bids.length ? sb.from('homeworks').select('id,subject,chapter_id,due_at,kind,batch_id').in('batch_id', bids) : { data: [] },
-      sb.from('submissions').select('homework_id,status,completion').eq('student_id', sid),
+    const { data: bs } = bids.length ? await sb.from('batches').select('id,subject,class_level').in('id', bids) : { data: [] };
+    const levels = [...new Set((bs || []).map((b) => b.class_level).filter(Boolean))]; if (!levels.length && stu && stu.class_level) levels.push(stu.class_level);
+    const subjSet = new Set((bs || []).map((b) => b.subject).filter(Boolean));
+    const [hq, sq, rq, aq, cq, kq] = await Promise.all([
+      bids.length ? sb.from('homeworks').select('id,title,subject,chapter_id,due_at,kind,max_marks').in('batch_id', bids) : { data: [] },
+      sb.from('submissions').select('homework_id,status,completion,marks').eq('student_id', sid),
       sb.from('recitations').select('*').eq('student_id', sid).order('created_at'),
-      sb.from('attendance').select('status').eq('student_id', sid)]);
+      sb.from('attendance').select('status,class_id').eq('student_id', sid),
+      levels.length ? sb.from('chapters').select('*').in('class_level', levels) : { data: [] },
+      sb.from('chapter_ratings').select('*').eq('student_id', sid).order('created_at', { ascending: false })]);
     const now = new Date();
     const subs = Object.fromEntries((sq.data || []).map((s) => [s.homework_id, s]));
-    const hwItems = [];   // {chapter_id, subject, pct, when}
-    (hq.data || []).forEach((h) => { const s = subs[h.id]; const due = new Date(h.due_at);
-      if (s && s.completion != null) hwItems.push({ ch: h.chapter_id, sub: h.subject, pct: s.completion, when: due });
-      else if (!s && due < now) hwItems.push({ ch: h.chapter_id, sub: h.subject, pct: 0, when: due, missed: true }); });
-    const recItems = (rq.data || []).map((r) => ({ ch: r.chapter_id, pct: r.result === 'full' ? 100 : r.result === 'half' ? 50 : 0, when: new Date(r.created_at), res: r.result, score: Number(r.score || 0) }));
-    const chIds = [...new Set([...hwItems, ...recItems].map((x) => x.ch).filter(Boolean))];
-    const { data: chs } = chIds.length ? await sb.from('chapters').select('*').in('id', chIds) : { data: [] };
-    const cm = Object.fromEntries((chs || []).map((c) => [c.id, c]));
-    const avg = (a) => (a.length ? Math.round(a.reduce((s, v) => s + v, 0) / a.length) : null);
-    const hwAvg = avg(hwItems.map((x) => x.pct)), recAvg = avg(recItems.map((x) => x.pct));
-    const att = aq.data || []; const attPct = att.length ? Math.round((att.filter((a) => a.status !== 'absent').length * 100) / att.length) : null;
-    const recScore = recItems.reduce((s, x) => s + x.score, 0);
-    // weekly trend (last 8 weeks, week starts Saturday)
+    const chm = {};
+    (cq.data || []).forEach((c) => { chm[c.id] = { c, hw: [], rec: [], ex: [], ratings: [] }; });
+    (hq.data || []).forEach((h) => {
+      const s = subs[h.id], due = new Date(h.due_at); let pct = null, marks = null;
+      if (h.kind === 'exam' && s && s.marks != null) { marks = Number(s.marks); pct = Math.round((marks * 100) / Number(h.max_marks || 1)); }
+      else if (s && s.completion != null) pct = s.completion;
+      else if (!s && due < now) pct = 0;
+      if (pct == null || !h.chapter_id || !chm[h.chapter_id]) return;
+      (h.kind === 'exam' ? chm[h.chapter_id].ex : chm[h.chapter_id].hw).push({ title: h.title, when: due, pct, missed: !s, marks, max: Number(h.max_marks || 0) });
+    });
+    (rq.data || []).forEach((r) => { if (r.chapter_id && chm[r.chapter_id]) chm[r.chapter_id].rec.push({ when: new Date(r.created_at), res: r.result, pct: r.result === 'full' ? 100 : r.result === 'half' ? 50 : 0, topic: r.topic || '' }); });
+    (kq.data || []).forEach((k) => { if (chm[k.chapter_id]) chm[k.chapter_id].ratings.push(k); });
+    const list = Object.values(chm).map((o) => {
+      const parts = [[o.ex, 40], [o.rec, 35], [o.hw, 25]].filter((p) => p[0].length);
+      const wsum = parts.reduce((s, p) => s + p[1], 0);
+      o.sys = parts.length ? Math.round(parts.reduce((s, p) => s + pgWavg(p[0]) * p[1], 0) / wsum) : null;
+      o.n = o.ex.length + o.rec.length + o.hw.length;
+      o.tr = o.ratings[0] || null;
+      o.disp = o.tr ? o.tr.rating : (o.n >= 3 ? o.sys : null);
+      o.lastAct = Math.max(0, ...[...o.ex, ...o.rec, ...o.hw].map((x) => x.when.getTime()));
+      return o;
+    }).filter((o) => subjSet.has(o.c.subject) || o.n || o.tr).sort((a, b) => String(a.c.subject).localeCompare(String(b.c.subject), 'bn') || (a.c.position || 0) - (b.c.position || 0));
+    // attendance with class dates
+    const cids = [...new Set((aq.data || []).map((a) => a.class_id))];
+    const { data: cls } = cids.length ? await sb.from('classes').select('id,starts_at').in('id', cids) : { data: [] };
+    const cd = Object.fromEntries((cls || []).map((c) => [c.id, new Date(c.starts_at)]));
+    const att = (aq.data || []).map((a) => ({ status: a.status, when: cd[a.class_id] || new Date(0) })).sort((x, y) => x.when - y.when);
+    return { list, att, subjects: [...new Set(list.map((o) => o.c.subject))] };
+  }
+
+  async function progressScreen(sidArg) {
+    const staff = ['teacher', 'admin', 'assistant'].includes(me.role);
+    const back = staff ? 'hws' : 'home'; const tabOn = staff ? 'hws' : 'progress';
+    $app.innerHTML = top(t('pgT'), '', staff ? back : null) + `<main>${t('loading')}</main>${tabs(tabOn)}`;
+    let sid = sidArg || me.id, stu = me;
+    if (me.role === 'parent') { const { data: k } = await sb.from('profiles').select('*').eq('parent_of', me.id).maybeSingle(); if (!k) { $app.innerHTML = top(t('pgT'), '') + `<main><div class="card muted">${t('pgNoData')}</div></main>${tabs(tabOn)}`; return; } sid = k.id; stu = k; }
+    else if (staff && sidArg) { const { data: p } = await sb.from('profiles').select('*').eq('id', sidArg).maybeSingle(); if (p) stu = p; }
+    const D = await pgLoad(sid, stu);
+    if (pgSub && !D.subjects.includes(pgSub)) pgSub = '';
+    const L = D.list.filter((o) => !pgSub || o.c.subject === pgSub);
+    const all = (k) => L.flatMap((o) => o[k]);
+    const hwA = all('hw'), recA = all('rec'), exA = all('ex');
+    const nOf = (a) => a.length;
+    const dispVals = L.map((o) => o.disp).filter((v) => v != null);
+    const overall = pgAvg(dispVals);
+    const sentence = overall == null ? t('sumNone') : overall >= 70 ? t('sumGood') : overall >= 45 ? t('sumMid') : t('sumLow');
+    const tile = (lbl, items, att) => { const v = att != null ? att : pgWavg(items); const n = att != null ? D.att.length : items.length; const col = v == null || n < 3 ? '#9AA0A6' : lvCol(v);
+      return `<div style="flex:1;text-align:center"><div class="muted" style="font-size:12px">${lbl}</div><div style="font-size:26px;font-weight:800;color:${col}">${v == null ? '—' : num(String(v)) + '%'}</div><div class="muted" style="font-size:11px">${n ? num(String(n)) + ' ' + t('pgTimes') : ''}</div></div>`; };
+    const attPct = D.att.length ? Math.round((D.att.filter((a) => a.status !== 'absent').length * 100) / D.att.length) : null;
+    // weekly bars
     const wk = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 1) % 7)); return x.getTime(); };
-    const w0 = wk(now), weeks = Array.from({ length: 8 }, (_, i) => w0 - (7 - i) * 7 * 864e5);
-    const wAvg = (items) => weeks.map((w) => avg(items.filter((x) => wk(x.when) === w).map((x) => x.pct)));
-    const hwW = wAvg(hwItems), recW = wAvg(recItems);
-    const labels = weeks.map((w) => num(String(new Date(w).getDate())));
-    const anyTrend = [...hwW, ...recW].some((v) => v != null);
-    // chapter strength
-    const by = {};
-    [...hwItems.map((x) => ({ ...x, k: 'hw' })), ...recItems.map((x) => ({ ...x, k: 'rec' }))].forEach((x) => { if (!x.ch || !cm[x.ch]) return; const o = (by[x.ch] = by[x.ch] || { hwDone: 0, hwMiss: 0, full: 0, half: 0, none: 0, v: [] }); o.v.push(x.pct);
-      if (x.k === 'hw') { if (x.pct > 0) o.hwDone++; else o.hwMiss++; } else o[x.res]++; });
-    const rows = Object.keys(by).map((id) => ({ c: cm[id], ...by[id], str: avg(by[id].v) }));
-    const subjects = [...new Set(rows.map((r) => r.c.subject))];
-    const weak = rows.filter((r) => r.str < 50).sort((a, b) => a.str - b.str);
-    const stat = (lbl, v, suf) => `<div style="flex:1;text-align:center"><div class="muted" style="font-size:12px">${lbl}</div><div style="font-size:26px;font-weight:700;color:${v == null ? '#9AA3B8' : pgCol(v)}">${v == null ? '—' : num(String(v)) + (suf || '')}</div></div>`;
-    const chapRow = (r) => `<div style="margin:10px 0"><div class="row"><div class="sp">${esc(r.c.name)}</div><b style="color:${pgCol(r.str)}">${num(String(r.str))}%</b></div>
-      <div style="height:10px;border-radius:99px;background:#E3E8F3;margin:6px 0;overflow:hidden"><div style="height:100%;width:${r.str}%;background:${pgCol(r.str)}"></div></div>
-      <div class="muted" style="font-size:12px">${t('pgHw')}: ${t('pgDone')} ${num(String(r.hwDone))} · ${t('pgMissed')} ${num(String(r.hwMiss))} &nbsp; ${t('pgRec')}: ✅${num(String(r.full))} ◐${num(String(r.half))} ❌${num(String(r.none))}</div></div>`;
-    $app.innerHTML = top(stu.full_name || t('pgT'), stu.student_code || '', back) + `<main>
-      <div class="card" style="display:flex;gap:6px">${stat(t('pgHw'), hwAvg, '%')}${stat(t('pgRec'), recAvg, '%')}${stat(t('pgAtt'), attPct, '%')}</div>
-      <div class="card"><b>${t('pgTrend')}</b>${anyTrend ? `<div style="margin-top:8px">${pgLine(labels, [{ vals: hwW, color: '#1F5FD6' }, { vals: recW, color: '#E8A100' }])}</div><div class="muted" style="font-size:12px;display:flex;gap:14px;margin-top:4px"><span><b style="color:#1F5FD6">●</b> ${t('pgHw')}</span><span><b style="color:#E8A100">●</b> ${t('pgRec')}</span></div>` : `<div class="muted" style="margin-top:6px">${t('pgNoData')}</div>`}</div>
-      <div class="card"><b>${t('pgWeak')}</b>${weak.length ? weak.map((r) => `<div class="row" style="margin-top:8px"><div class="sp">${esc(r.c.name)} <span class="muted">· ${esc(r.c.subject)}</span></div><span class="pill p-bad">${num(String(r.str))}%</span></div>`).join('') : `<div class="muted" style="margin-top:6px">${rows.length ? t('pgNoWeak') : t('pgNoData')}</div>`}</div>
-      ${subjects.map((s) => `<div class="card"><b>${esc(s)}</b>${rows.filter((r) => r.c.subject === s).sort((a, b) => (a.c.position || 0) - (b.c.position || 0)).map(chapRow).join('')}</div>`).join('')}
-      ${recItems.length ? `<div class="muted" style="text-align:center;margin:6px 0">${t('pgRec')} ${t('pgScore')}: <b>${recScore > 0 ? '+' : ''}${num(String(recScore))}</b></div>` : ''}</main>${tabs(staff ? 'hws' : 'home')}`;
+    const w0 = wk(new Date()), weeks = Array.from({ length: 8 }, (_, i) => w0 - (7 - i) * 7 * 864e5);
+    const every = [...hwA, ...recA, ...exA];
+    const wv = weeks.map((w) => pgAvg(every.filter((x) => wk(x.when) === w).map((x) => x.pct)));
+    const bars = weeks.map((w, i) => `<div onclick="__pgw(${i})" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:5px;cursor:pointer"><div style="width:70%;height:${wv[i] == null ? 4 : Math.max(6, wv[i])}px;border-radius:8px;background:${wv[i] == null ? '#DADBDE' : lvCol(wv[i])}"></div><div style="font-size:10px;color:var(--muted)">${num(String(new Date(w).getDate()))}</div></div>`).join('');
+    // attendance dots
+    const dots = D.att.slice(-10).map((a) => `<span style="width:14px;height:14px;border-radius:50%;display:inline-block;background:${a.status === 'present' ? '#12805C' : a.status === 'late' ? '#D97706' : '#C62828'}"></span>`).join('');
+    // topics to revise
+    const rev = []; L.forEach((o) => { const seen = {}; o.rec.slice().sort((a, b) => a.when - b.when).forEach((r) => { if (r.topic) seen[r.topic] = r; }); Object.values(seen).forEach((r) => { if (r.res !== 'full') rev.push({ topic: r.topic, ch: o.c.name, res: r.res }); }); });
+    const chips = ['', ...D.subjects].map((s, i) => `<button onclick="__pgs(${i})" style="flex:none;border:0;border-radius:999px;padding:9px 16px;font:700 13px inherit;font-family:inherit;cursor:pointer;${pgSub === s ? 'background:#111214;color:#fff' : 'background:#E9E9EC;color:#111214'}">${s ? esc(s) : t('pgAll')}</button>`).join('');
+    const link = (o) => `#/pchap/${sid}/${o.c.id}`;
+    const row = (o) => `<a href="${link(o)}" class="row" style="text-decoration:none;color:inherit;padding:12px 0;border-top:1px solid var(--line)"><div class="sp"><b>${esc(o.c.name)}</b>${o.tr ? `<div class="muted" style="font-size:11px">${t('rpTeacher')}</div>` : ''}</div>${o.disp != null ? `<b style="color:${lvCol(o.disp)}">${num(String(o.disp))}%</b>` : ''} ${lvPill(o.disp)} <span class="muted">›</span></a>`;
+    const groups = (pgSub ? [pgSub] : D.subjects).map((s) => { const rs = L.filter((o) => o.c.subject === s); return rs.length ? `<div class="card"><b style="font-size:16px">${esc(s)}</b><div style="margin-top:6px">${rs.map(row).join('')}</div></div>` : ''; }).join('');
+    $app.innerHTML = top(stu.full_name || t('pgT'), stu.student_code || '', staff ? back : null) + `<main>
+      ${D.subjects.length > 1 ? `<div style="display:flex;gap:8px;overflow-x:auto">${chips}</div>` : ''}
+      <div class="card"><div style="font-size:18px;font-weight:800;text-align:center;margin-bottom:12px">${sentence}</div><div style="display:flex;gap:6px">${tile(t('pgHw'), hwA)}${tile(t('pgRec'), recA)}${tile(t('pgAtt'), [], attPct)}</div></div>
+      <div class="card"><b>${t('pgTrend')}</b><div style="display:flex;align-items:flex-end;height:130px;margin-top:10px;gap:4px">${bars}</div><div id="pgwi" class="muted" style="text-align:center;margin-top:8px;min-height:18px"></div></div>
+      ${dots ? `<div class="card"><b>${t('pgAtt')}</b><div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap">${dots}</div></div>` : ''}
+      ${rev.length ? `<div class="card"><b>${t('pgRestudy')}</b>${rev.slice(0, 8).map((r) => `<div class="row" style="margin-top:8px"><span style="color:${r.res === 'half' ? '#D97706' : '#C62828'}">●</span><div class="sp">${esc(r.topic)} <span class="muted">· ${esc(r.ch)}</span></div></div>`).join('')}</div>` : ''}
+      ${groups || `<div class="card muted">${t('pgNoData')}</div>`}</main>${tabs(tabOn)}`;
+    window.__pgs = (i) => { pgSub = i === 0 ? '' : D.subjects[i - 1]; progressScreen(sidArg); };
+    window.__pgw = (i) => { const el = document.getElementById('pgwi'); if (el) el.textContent = wv[i] == null ? dm(weeks[i]) + ' · ' + t('pgNoData') : dm(weeks[i]) + ' · ' + num(String(wv[i])) + '%'; };
+  }
+
+  async function chapterReport(sid, chId) {
+    const staff = ['teacher', 'admin', 'assistant'].includes(me.role);
+    const backTo = staff ? 'progress/' + sid : 'progress'; const tabOn = staff ? 'hws' : 'progress';
+    $app.innerHTML = top(t('pgT'), '', backTo) + `<main>${t('loading')}</main>${tabs(tabOn)}`;
+    let stu = me;
+    if (me.role === 'parent') { const { data: k } = await sb.from('profiles').select('*').eq('parent_of', me.id).maybeSingle(); if (k) { sid = k.id; stu = k; } }
+    else if (staff) { const { data: p } = await sb.from('profiles').select('*').eq('id', sid).maybeSingle(); if (p) stu = p; }
+    const D = await pgLoad(sid, stu);
+    const o = D.list.find((x) => x.c.id === chId); if (!o) { location.hash = '#/' + backTo; return; }
+    const sortNew = (a) => a.slice().sort((x, y) => y.when - x.when);
+    const part = (lbl, v) => `<div style="flex:1;text-align:center"><div class="muted" style="font-size:12px">${lbl}</div><b style="font-size:17px">${v == null ? '—' : num(String(v)) + '%'}</b></div>`;
+    const ratings = o.ratings.filter((r) => me.role !== 'student' || !r.parent_only);
+    const tr = ratings[0] || null;
+    const shown = tr ? tr.rating : (o.n >= 3 ? o.sys : null);
+    const newer = staff && tr && o.lastAct > new Date(tr.created_at).getTime();
+    const sumLine = (a, f) => `<div class="muted" style="margin:6px 0">${f}</div>`;
+    const recC = { full: o.rec.filter((r) => r.res === 'full').length, half: o.rec.filter((r) => r.res === 'half').length, none: o.rec.filter((r) => r.res === 'none').length };
+    const hwDone = o.hw.filter((h) => h.pct > 0).length;
+    const topicsRev = []; { const seen = {}; o.rec.slice().sort((a, b) => a.when - b.when).forEach((r) => { if (r.topic) seen[r.topic] = r; }); Object.values(seen).forEach((r) => { if (r.res !== 'full') topicsRev.push(r); }); }
+    const form = staff ? `<div class="card"><button class="btn" id="rgo">${t('rpGive')}</button><div id="rform" style="display:none;margin-top:12px">
+        <div class="row" style="gap:6px">${LV.slice().reverse().map((l, i) => { const v = [25, 50, 70, 90][i]; return `<button class="pill" style="border:0;cursor:pointer;font-family:inherit;padding:8px 6px;flex:1;background:${l[3]}1F;color:${l[3]}" onclick="document.getElementById('rv').value=${v}">${l[1]}</button>`; }).join('')}</div>
+        <label>${t('rpPct')}</label><input id="rv" type="number" min="0" max="100" step="5" value="${shown != null ? shown : 70}">
+        <label>${t('rpNote')}</label><textarea id="rn" style="width:100%;min-height:70px;border:1px solid #D9DADE;border-radius:14px;padding:10px;font:15px inherit;font-family:inherit"></textarea>
+        <label style="display:flex;gap:8px;align-items:center;font-weight:600"><input id="rp" type="checkbox" style="width:20px;height:20px"> ${t('rpParentOnly')}</label>
+        <div class="err" id="rerr"></div><button class="btn" id="rsave" style="margin-top:8px">${t('rpSave')}</button></div></div>` : '';
+    $app.innerHTML = top(o.c.name, o.c.subject, backTo) + `<main>
+      <div class="card" style="text-align:center"><div style="font-size:40px;font-weight:800;color:${lvCol(shown)}">${shown == null ? '—' : num(String(shown)) + '%'}</div><div style="margin:4px 0 8px">${lvPill(shown)}</div>
+        <div style="height:10px;border-radius:99px;background:#E9E9EC;overflow:hidden"><div style="height:100%;width:${shown || 0}%;background:${lvCol(shown)}"></div></div>
+        ${tr ? `<div class="muted" style="margin-top:10px">${t('rpTeacher')} · ${dm(tr.created_at)}${o.sys != null ? ` · ${t('rpSys')}: ${num(String(o.sys))}%` : ''}</div>` : (o.n && o.n < 3 ? `<div class="muted" style="margin-top:10px">${t('lvNA')}</div>` : '')}
+        ${newer ? `<div class="pill p-warn" style="margin-top:8px">${t('rpNudge')}</div>` : ''}
+        <div style="display:flex;gap:6px;margin-top:14px;border-top:1px solid var(--line);padding-top:12px">${part(t('rpRec'), o.rec.length ? pgWavg(o.rec) : null)}${part(t('rpHw'), o.hw.length ? pgWavg(o.hw) : null)}${part(t('rpEx'), o.ex.length ? pgWavg(o.ex) : null)}</div></div>
+      ${form}
+      ${ratings.length ? `<div class="card"><b>${t('rpHist')}</b>${ratings.map((r) => `<div style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px"><div class="row"><div class="sp muted">${dm(r.created_at)}${r.parent_only ? ' · ' + t('rpParentTag') : ''}</div>${lvPill(r.rating)} <b>${num(String(r.rating))}%</b></div>${r.note ? `<div style="margin-top:4px">${esc(r.note)}</div>` : ''}</div>`).join('')}</div>` : ''}
+      ${topicsRev.length ? `<div class="card"><b>${t('pgRestudy')}</b>${topicsRev.map((r) => `<div class="row" style="margin-top:8px"><span style="color:${r.res === 'half' ? '#D97706' : '#C62828'}">●</span><div class="sp">${esc(r.topic)}</div></div>`).join('')}</div>` : ''}
+      <div class="card"><b>${t('rpRec')}</b>${o.rec.length ? `<div class="muted" style="margin:6px 0">${num(String(o.rec.length))} ${t('rpAsked')}: ✅ ${num(String(recC.full))} · ◐ ${num(String(recC.half))} · ❌ ${num(String(recC.none))}</div>${sortNew(o.rec).map((r) => `<div class="row" style="padding:8px 0;border-top:1px solid var(--line)"><div style="font-size:20px">${r.res === 'full' ? '✅' : r.res === 'half' ? '◐' : '❌'}</div><div class="sp">${esc(r.topic || '')}</div><div class="muted">${dm(r.when)}</div></div>`).join('')}` : `<div class="muted" style="margin-top:6px">${t('pgNoData')}</div>`}</div>
+      <div class="card"><b>${t('rpHw')}</b>${o.hw.length ? `<div class="muted" style="margin:6px 0">${num(String(o.hw.length))} ${t('rpOf')} ${num(String(hwDone))} ${t('rpDoneW')}</div>${sortNew(o.hw).map((h) => `<div class="row" style="padding:8px 0;border-top:1px solid var(--line)"><div class="sp"><b>${esc(h.title)}</b><div class="muted">${dm(h.when)}</div></div>${h.missed ? `<span class="pill p-bad">${t('rpNotDone')}</span>` : `<b style="color:${lvCol(h.pct)}">${num(String(h.pct))}%</b>`}</div>`).join('')}` : `<div class="muted" style="margin-top:6px">${t('pgNoData')}</div>`}</div>
+      <div class="card"><b>${t('rpEx')}</b>${o.ex.length ? sortNew(o.ex).map((h) => `<div class="row" style="padding:8px 0;border-top:1px solid var(--line);margin-top:6px"><div class="sp"><b>${esc(h.title)}</b><div class="muted">${dm(h.when)}</div></div>${h.missed ? `<span class="pill p-bad">${t('rpNotDone')}</span>` : `<b>${h.marks != null ? num(String(h.marks)) + '/' + num(String(h.max)) : num(String(h.pct)) + '%'}</b>`}</div>`).join('') : `<div class="muted" style="margin-top:6px">${t('rpNoEx')}</div>`}</div>
+    </main>${tabs(tabOn)}`;
+    const go = document.getElementById('rgo');
+    if (go) {
+      go.onclick = () => { const f = document.getElementById('rform'); f.style.display = f.style.display === 'none' ? 'block' : 'none'; };
+      document.getElementById('rsave').onclick = async () => {
+        const v = Math.max(0, Math.min(100, Math.round(+document.getElementById('rv').value)));
+        if (isNaN(v)) return; const b = document.getElementById('rsave'); b.disabled = true;
+        const { error } = await sb.from('chapter_ratings').insert({ student_id: sid, chapter_id: chId, rating: v, note: document.getElementById('rn').value.trim() || null, parent_only: document.getElementById('rp').checked, created_by: me.id });
+        if (error) { b.disabled = false; document.getElementById('rerr').textContent = t('err') + ' — ' + error.message; return; }
+        chapterReport(sid, chId);
+      };
+    }
   }
 
   // ================= Student: faculty page =================
@@ -1087,7 +1178,7 @@
     try { if (p && (p.lang === 'bn' || p.lang === 'en') && !localStorage.getItem('amb_lang')) lang = p.lang; } catch (e) {}
   }
   async function render() {
-    const h = location.hash.replace(/^#\/?/, '') || 'splash'; const [r, id] = h.split('/');
+    const h = location.hash.replace(/^#\/?/, '') || 'splash'; const [r, id, id2] = h.split('/');
     document.documentElement.lang = lang;
     clearInterval(autoT);
     try {
@@ -1107,6 +1198,7 @@
       if (r === 'live') return await liveScreen(id);
       if (r === 'faculty') return await facultyScreen();
       if (r === 'progress') return await progressScreen(id);
+      if (r === 'pchap') return await chapterReport(id, id2);
       if (r === 'home') return await home();
       if (r === 'classes') { location.hash = '#/batches'; return; }
       if (r === 'more') return await moreScreen();
