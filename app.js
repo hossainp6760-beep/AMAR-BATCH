@@ -749,7 +749,7 @@
     const { data: cls } = cids.length ? await sb.from('classes').select('id,starts_at').in('id', cids) : { data: [] };
     const cd = Object.fromEntries((cls || []).map((c) => [c.id, new Date(c.starts_at)]));
     const att = (aq.data || []).map((a) => ({ status: a.status, when: cd[a.class_id] || new Date(0) })).sort((x, y) => x.when - y.when);
-    return { list: list_, att, loose, subjects: [...new Set(list_.map((o) => o.c.subject))] };
+    return { list: list_, att, loose, subjects: [...new Set([...subjSet, ...list_.map((o) => o.c.subject)])] };
   }
 
   async function progressScreen(sidArg) {
