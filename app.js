@@ -719,6 +719,11 @@
       levels.length ? sb.from('chapters').select('*').in('class_level', levels) : { data: [] },
       sb.from('chapter_ratings').select('*').eq('student_id', sid).order('created_at', { ascending: false })]);
     const dbg = `batches=${(bs || []).length} lv=${levels.join(',')} ch=${(cq.data || []).length}${cq.error ? ' err=' + cq.error.message : ''}`;
+    const bsub = Object.fromEntries((bs || []).map((b) => [b.id, b.subject]));
+    const cids = [...new Set([...(aq.data || []).map((x) => x.class_id), ...(rq.data || []).map((x) => x.class_id)].filter(Boolean))];
+    const { data: cls } = cids.length ? await sb.from('classes').select('id,starts_at,batch_id').in('id', cids) : { data: [] };
+    const cd = Object.fromEntries((cls || []).map((c) => [c.id, new Date(c.starts_at)]));
+    const csub = Object.fromEntries((cls || []).map((c) => [c.id, bsub[c.batch_id]]));
     const now = new Date();
     const subs = Object.fromEntries((sq.data || []).map((s) => [s.homework_id, s]));
     const chm = {}; const loose = { hw: [], rec: [], ex: [] };
@@ -732,7 +737,7 @@
       if (!h.chapter_id || !chm[h.chapter_id]) { (h.kind === 'exam' ? loose.ex : loose.hw).push({ title: h.title, when: due, pct, subject: h.subject }); return; }
       (h.kind === 'exam' ? chm[h.chapter_id].ex : chm[h.chapter_id].hw).push({ title: h.title, when: due, pct, missed: !s, marks, max: Number(h.max_marks || 0) });
     });
-    (rq.data || []).forEach((r) => { if (!r.chapter_id || !chm[r.chapter_id]) { loose.rec.push({ when: new Date(r.created_at), pct: r.result === 'full' ? 100 : r.result === 'half' ? 50 : 0 }); return; } chm[r.chapter_id].rec.push({ when: new Date(r.created_at), res: r.result, pct: r.result === 'full' ? 100 : r.result === 'half' ? 50 : 0, topic: r.topic || '' }); });
+    (rq.data || []).forEach((r) => { if (!r.chapter_id || !chm[r.chapter_id]) { loose.rec.push({ when: new Date(r.created_at), subject: csub[r.class_id], pct: r.result === 'full' ? 100 : r.result === 'half' ? 50 : 0 }); return; } chm[r.chapter_id].rec.push({ when: new Date(r.created_at), res: r.result, pct: r.result === 'full' ? 100 : r.result === 'half' ? 50 : 0, topic: r.topic || '' }); });
     (kq.data || []).forEach((k) => { if (chm[k.chapter_id]) chm[k.chapter_id].ratings.push(k); });
     const list = Object.values(chm).map((o) => {
       const parts = [[o.ex, 40], [o.rec, 35], [o.hw, 25]].filter((p) => p[0].length);
@@ -746,10 +751,7 @@
     }); const matched = list.filter((o) => subjSet.has(o.c.subject) || o.n || o.tr); const list2 = (matched.length ? matched : list).sort((a, b) => String(a.c.subject).localeCompare(String(b.c.subject), 'bn') || (a.c.position || 0) - (b.c.position || 0));
     // attendance with class dates
     const list_ = list2;
-    const cids = [...new Set((aq.data || []).map((a) => a.class_id))];
-    const { data: cls } = cids.length ? await sb.from('classes').select('id,starts_at').in('id', cids) : { data: [] };
-    const cd = Object.fromEntries((cls || []).map((c) => [c.id, new Date(c.starts_at)]));
-    const att = (aq.data || []).map((a) => ({ status: a.status, when: cd[a.class_id] || new Date(0) })).sort((x, y) => x.when - y.when);
+    const att = (aq.data || []).map((a) => ({ status: a.status, subject: csub[a.class_id], when: cd[a.class_id] || new Date(0) })).sort((x, y) => x.when - y.when);
     return { dbg, list: list_, att, loose, subjects: [...new Set([...subjSet, ...list_.map((o) => o.c.subject)])] };
   }
 
@@ -765,14 +767,15 @@
     const L = D.list.filter((o) => !pgSub || o.c.subject === pgSub);
     const all = (k) => L.flatMap((o) => o[k]);
     const lf = (a) => a.filter((x) => !pgSub || x.subject === pgSub);
-    const hwA = [...all('hw'), ...lf(D.loose.hw)], recA = [...all('rec'), ...(pgSub ? [] : D.loose.rec)], exA = [...all('ex'), ...lf(D.loose.ex)];
+    const hwA = [...all('hw'), ...lf(D.loose.hw)], recA = [...all('rec'), ...lf(D.loose.rec)], exA = [...all('ex'), ...lf(D.loose.ex)];
     const nOf = (a) => a.length;
     const dispVals = L.map((o) => o.disp).filter((v) => v != null);
     const overall = dispVals.length ? pgAvg(dispVals) : ([...hwA, ...recA, ...exA].length >= 3 ? pgWavg([...hwA, ...recA, ...exA]) : null);
     const sentence = overall == null ? t('sumNone') : overall >= 70 ? t('sumGood') : overall >= 45 ? t('sumMid') : t('sumLow');
-    const tile = (lbl, items, att) => { const v = att != null ? att : pgWavg(items); const n = att != null ? D.att.length : items.length; const col = v == null || n < 3 ? '#9AA0A6' : lvCol(v);
+    const tile = (lbl, items, att) => { const v = att != null ? att : pgWavg(items); const n = att != null ? attL.length : items.length; const col = v == null || n < 3 ? '#9AA0A6' : lvCol(v);
       return `<div style="flex:1;text-align:center"><div class="muted" style="font-size:12px">${lbl}</div><div style="font-size:26px;font-weight:800;color:${col}">${v == null ? '—' : num(String(v)) + '%'}</div><div class="muted" style="font-size:11px">${n ? num(String(n)) + ' ' + t('pgTimes') : ''}</div></div>`; };
-    const attPct = D.att.length ? Math.round((D.att.filter((a) => a.status !== 'absent').length * 100) / D.att.length) : null;
+    const attL = D.att.filter((x) => !pgSub || x.subject === pgSub);
+    const attPct = attL.length ? Math.round((attL.filter((x) => x.status !== 'absent').length * 100) / attL.length) : null;
     // weekly bars
     const wk = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 1) % 7)); return x.getTime(); };
     const w0 = wk(new Date()), weeks = Array.from({ length: 8 }, (_, i) => w0 - (7 - i) * 7 * 864e5);
@@ -780,7 +783,7 @@
     const wv = weeks.map((w) => pgAvg(every.filter((x) => wk(x.when) === w).map((x) => x.pct)));
     const bars = weeks.map((w, i) => `<div onclick="__pgw(${i})" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:5px;cursor:pointer"><div style="width:70%;height:${wv[i] == null ? 4 : Math.max(6, wv[i])}px;border-radius:8px;background:${wv[i] == null ? '#DADBDE' : lvCol(wv[i])}"></div><div style="font-size:10px;color:var(--muted)">${num(String(new Date(w).getDate()))}</div></div>`).join('');
     // attendance dots
-    const dots = D.att.slice(-10).map((a) => `<span style="width:14px;height:14px;border-radius:50%;display:inline-block;background:${a.status === 'present' ? '#12805C' : a.status === 'late' ? '#D97706' : '#C62828'}"></span>`).join('');
+    const dots = attL.slice(-10).map((a) => `<span style="width:14px;height:14px;border-radius:50%;display:inline-block;background:${a.status === 'present' ? '#12805C' : a.status === 'late' ? '#D97706' : '#C62828'}"></span>`).join('');
     // topics to revise
     const rev = []; L.forEach((o) => { const seen = {}; o.rec.slice().sort((a, b) => a.when - b.when).forEach((r) => { if (r.topic) seen[r.topic] = r; }); Object.values(seen).forEach((r) => { if (r.res !== 'full') rev.push({ topic: r.topic, ch: o.c.name, res: r.res }); }); });
     const chips = ['', ...D.subjects].map((s, i) => `<button onclick="__pgs(${i})" style="flex:none;border:0;border-radius:999px;padding:9px 16px;font:700 13px inherit;font-family:inherit;cursor:pointer;${pgSub === s ? 'background:#111214;color:#fff' : 'background:#E9E9EC;color:#111214'}">${s ? esc(s) : t('pgAll')}</button>`).join('');
@@ -793,7 +796,7 @@
       <div class="card"><b>${t('pgTrend')}</b><div style="display:flex;align-items:flex-end;height:130px;margin-top:10px;gap:4px">${bars}</div><div id="pgwi" class="muted" style="text-align:center;margin-top:8px;min-height:18px"></div></div>
       ${dots ? `<div class="card"><b>${t('pgAtt')}</b><div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap">${dots}</div></div>` : ''}
       ${rev.length ? `<div class="card"><b>${t('pgRestudy')}</b>${rev.slice(0, 8).map((r) => `<div class="row" style="margin-top:8px"><span style="color:${r.res === 'half' ? '#D97706' : '#C62828'}">●</span><div class="sp">${esc(r.topic)} <span class="muted">· ${esc(r.ch)}</span></div></div>`).join('')}</div>` : ''}
-      ${groups || `<div class="card muted">${t('pgNoData')}</div>`}${D.list.length ? '' : `<div class="muted" style="font-size:11px;text-align:center">${esc(D.dbg)}</div>`}</main>${tabs(tabOn)}`;
+      ${groups || `<div class="card muted">${t('pgNoData')}</div>`}</main>${tabs(tabOn)}`;
     window.__pgs = (i) => { pgSub = i === 0 ? '' : D.subjects[i - 1]; progressScreen(sidArg); };
     window.__pgw = (i) => { const el = document.getElementById('pgwi'); if (el) el.textContent = wv[i] == null ? dm(weeks[i]) + ' · ' + t('pgNoData') : dm(weeks[i]) + ' · ' + num(String(wv[i])) + '%'; };
   }
