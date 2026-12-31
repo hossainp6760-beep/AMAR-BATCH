@@ -98,3 +98,10 @@ nav a b{filter:grayscale(1)}nav a.on b{filter:none}
 .btd{width:92px;flex:none}
 .btr select{flex:1;min-width:0}
 .btr select.btx{border-color:#E5484D;color:#B42318}
+
+/* Day strip */
+.dayst{display:flex;gap:8px;overflow-x:auto;margin-bottom:12px;padding-bottom:2px;scrollbar-width:none}
+.dayst::-webkit-scrollbar{display:none}
+.dayc{flex:none;min-width:58px;border:1px solid #E5E5E5;background:#fff;color:#111;border-radius:16px;padding:8px 10px;font-family:inherit;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:2px}
+.dayc span{font-size:13px}.dayc b{font-size:19px}
+.dayc.on{background:#111;color:#fff;border-color:#111}

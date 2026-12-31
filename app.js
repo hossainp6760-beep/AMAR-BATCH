@@ -269,8 +269,8 @@
   const clsName = (c) => (c === 'ssc' ? t('sscOpt') : c === 'admission' ? t('admissionOpt') : t('classWord') + ' ' + num(c));
   const pill = (cls, k) => `<span class="pill ${cls}">${t(k)}</span>`;
   const ADM_KEYS = ['5', '6', '7', '8', '9', '10', '11', '12', 'admission', 'ssc'];
-  let bvCls = null, bvSub = null, bvQ = '', bvOne = null;
-  let batchEdit = null, routineView = 'batch', routineBatch = '', slotEdit = null, gridCls = '', gridTeacher = '';
+  let bvCls = null, bvSub = null, bvQ = '', bvOne = null, bvRt = false, dayOff = 0;
+  let batchEdit = null, routineBatch = '', slotEdit = null, gridCls = '', gridTeacher = '';
 
   async function regen(slotId) {
     if (slotId) await sb.from('classes').delete().eq('slot_id', slotId).gt('starts_at', new Date().toISOString());
@@ -372,7 +372,7 @@
       ${teachers.length ? '' : `<div class="card" style="border-color:#F3B4B4;background:#FFF5F5">${t('btNoTeacher')}</div>`}
       <div class="card"><b>${t('btRoutine')}</b><div class="muted" style="font-size:13px">${t('btRoutineH')}</div>${mySlots.map(slotRow).join('') || `<div class="muted">${t('noSlots')}</div>`}
         <button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit;margin-top:10px" onclick="__o('rtB','${b.id}')">${t('bgEditSched')}</button></div>
-      <div class="card"><b>${t('btDates')}</b><div class="muted" style="font-size:13px">${t('btDatesH')}</div>${ce ? esc(ce.message) : (cls || []).map(clRow2).join('') || `<div class="muted" style="margin-top:8px">${t('btNoDates')}</div>`}</div></main>${tabs('admin')}`;
+      <div class="card"><b>${t('btDates')}</b><div class="muted" style="font-size:13px">${t('btDatesH')}</div>${ce ? esc(ce.message) : (cls || []).map(clRow2).join('') || `<div class="muted" style="margin-top:8px">${t('btNoDates')}</div>`}</div>${isAdmin ? `<button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit;padding:12px 18px;margin:4px 0 16px" onclick="__o('bDel','${b.id}')">${t('bdDel')}</button>` : ''}</main>${tabs('admin')}`;
     window.__bt = async (kind, id, el) => {
       const v = el.value || null; const y = window.scrollY; let e = null; el.disabled = true;
       if (kind === 'cls') { const cl = cls.find((x) => x.id === id); const x = sm[id] || {};
@@ -395,9 +395,9 @@
   // ---- Batches tab ----
   function batchesTab(c) {
     const { head, bar, isAdmin, people, byId, batches, enrolls, csub, slots } = c;
-    window.__bv = (k, v) => { if (k === 'one') bvOne = v || null; else { bvOne = null; if (k === 'c') { bvCls = v || null; bvSub = null; } else bvSub = decodeURIComponent(v); bvQ = ''; } adminScreen(); };
+    window.__bv = (k, v) => { bvRt = false; slotEdit = null; if (k === 'one') bvOne = v || null; else { bvOne = null; if (k === 'c') { bvCls = v || null; bvSub = null; } else bvSub = decodeURIComponent(v); bvQ = ''; } adminScreen(); };
     const one = bvOne && !batchEdit ? batches.find((b) => b.id === bvOne) : null;
-    if (one) return batchAdm(c, one);
+    if (one) return bvRt ? routineTab(c) : batchAdm(c, one);
     const staffAll = people.filter((p) => (p.role === 'teacher' || p.role === 'assistant') && p.approved);
     const cur = batchEdit && batchEdit !== 'new' ? batches.find((b) => b.id === batchEdit) : null;
     const cnt = (id) => enrolls.filter((e) => e.batch_id === id && e.status === 'approved').length;
@@ -514,16 +514,9 @@
     const sName = (id) => { const b = bm[id]; return b ? (b.subject || b.name) + (b.class_level ? ' · ' + clsName(b.class_level) : '') : ''; };
     const sorted = (arr) => arr.slice().sort((a, b) => DAY_ORDER.indexOf(+a.day) - DAY_ORDER.indexOf(+b.day) || toMin(a.start_time) - toMin(b.start_time));
     const stPill = (s) => (!s.approved ? pill('p-warn', 'stPending') : s.pending ? pill('p-warn', 'changeReq') : pill('p-ok', 'stActive'));
-    const toggle2 = `<div style="display:flex;gap:6px;margin-bottom:12px"><button class="pill ${routineView === 'batch' ? 'p-blue' : ''}" style="border:0;cursor:pointer;font-family:inherit;padding:8px 14px;background:${routineView === 'batch' ? '' : '#E3E8F3'}" onclick="__o('rv','batch')">${t('byBatch')}</button><button class="pill ${routineView === 'grid' ? 'p-blue' : ''}" style="border:0;cursor:pointer;font-family:inherit;padding:8px 14px;background:${routineView === 'grid' ? '' : '#E3E8F3'}" onclick="__o('rv','grid')">${t('weekGrid')}</button></div>`;
+    const toggle2 = `<div class="bvcr"><a onclick="__bv('one','${routineBatch}')">‹ ${t('back')}</a></div><h3 style="margin:0 0 10px">${esc(sName(routineBatch))}</h3>`;
     let body = '';
-    if (routineView === 'grid') {
-      const act = slots.filter((s) => (!gridCls || (bm[s.batch_id] && bm[s.batch_id].class_level === gridCls)) && (!gridTeacher || s.teacher_id === gridTeacher));
-      body = `<div style="display:flex;gap:6px;margin-bottom:12px"><select id="gc" onchange="__o('gc',this.value)"><option value="">${t('allClasses')}</option>${CLASS_KEYS.map((k) => `<option value="${k}" ${gridCls === k ? 'selected' : ''}>${clsName(k)}</option>`).join('')}</select>
-        <select id="gt" onchange="__o('gt',this.value)"><option value="">${t('allTeachers')}</option>${teachers.map((p) => `<option value="${p.id}" ${gridTeacher === p.id ? 'selected' : ''}>${esc(p.full_name)}</option>`).join('')}</select></div>`
-        + DAY_ORDER.map((d) => { const ds = sorted(act.filter((s) => +s.day === d)); if (!ds.length) return '';
-          return `<h3 style="margin:12px 0 6px">${dayName(d)}</h3>` + ds.map((s) => { const clash = slotClash(slots, s, s.id).length;
-            return `<div class="card" style="${clash ? 'border-color:#F3B4B4;background:#FFF5F5' : ''}"><b>${fmtT(s.start_time)}</b> · ${esc(sName(s.batch_id))} ${stPill(s)}<div class="muted">${esc(byId[s.teacher_id] ? byId[s.teacher_id].full_name : '—')}${s.topic ? ' · ' + esc(s.topic) : ''}${clash ? ' · <span style="color:#B42318;font-weight:700">⚠ ' + t('clashW') + '</span>' : ''}</div></div>`; }).join(''); }).join('') || `<div class="muted">${t('noSlots')}</div>`;
-    } else {
+    {
       const mine = sorted(slots.filter((s) => s.batch_id === routineBatch));
       const cur = slotEdit && slotEdit !== 'new' ? slots.find((s) => s.id === slotEdit) : null;
       const val = (k, d) => (cur && cur[k] != null ? esc(cur[k]) : d);
@@ -537,8 +530,7 @@
         ${!isAdmin ? `<div class="muted" style="font-size:12px;margin-top:8px">${t('needsApproval')}</div>` : ''}
         <div class="err" id="serr"></div><div style="height:10px"></div>
         <div style="display:flex;gap:8px"><button class="btn" id="ssave" style="flex:1">${t('fSave')}</button><button class="btn" id="scancel" style="flex:none;width:100px;background:#E3E8F3;color:var(--ink)">${t('fCancel')}</button></div></div>` : '';
-      body = `<select id="rb" onchange="__o('rb',this.value)" style="margin-bottom:12px">${live.map((b) => `<option value="${b.id}" ${routineBatch === b.id ? 'selected' : ''}>${esc(sName(b.id) || b.name)}</option>`).join('')}</select>`
-        + (slotEdit ? '' : `<button class="btn" id="sadd" style="margin-bottom:12px">＋ ${t('addSlot')}</button>`) + form
+      body = (slotEdit ? '' : `<button class="btn" id="sadd" style="margin-bottom:12px">＋ ${t('addSlot')}</button>`) + form
         + (slotEdit ? '' : (mine.length ? mine.map((s) => `<div class="card"><div class="row"><div class="sp"><b>${dayName(s.day)} ${fmtT(s.start_time)}</b> · ${num(s.duration_min)} ${t('minShort')} ${stPill(s)}<div class="muted">${esc(byId[s.teacher_id] ? byId[s.teacher_id].full_name : '—')}${s.topic ? ' · ' + esc(s.topic) : ''}</div></div>
           <div style="flex:none"><button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit;margin-right:4px" onclick="__o('sEdit','${s.id}')">${t('fEdit')}</button><button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit" onclick="__o('sDel','${s.id}')">${t('del')}</button></div></div></div>`).join('') : `<div class="muted">${t('noSlots')}</div>`));
     }
@@ -571,23 +563,33 @@
   }
 
   // ---- Classes tab (upcoming 14 days; substitution / cancel) ----
-  async function classesTab(c) {
+  async function dayTab(c) {
     const { head, bar, people, byId, bm } = c;
-    $app.innerHTML = head() + `<main>${bar}${t('loading')}</main>${tabs('admin')}`;
-    const since = new Date(Date.now() - 3600e3).toISOString(), until = new Date(Date.now() + 14 * 864e5).toISOString();
-    const { data: cls } = await sb.from('classes').select('*').gte('starts_at', since).lte('starts_at', until).order('starts_at');
+    const teachers = people.filter((p) => p.role === 'teacher' && p.approved);
+    const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+    const dayAt = (n) => { const d = new Date(d0); d.setDate(d.getDate() + n); return d; };
+    const chips = Array.from({ length: 14 }, (_, n) => { const d = dayAt(n);
+      return `<button class="dayc ${dayOff === n ? 'on' : ''}" onclick="__day(${n})"><span>${n === 0 ? t('dToday') : dayName(d.getDay())}</span><b>${num(d.getDate())}</b></button>`; }).join('');
+    window.__day = (n) => { dayOff = n; const x = document.getElementById('dayst'); const sl = x ? x.scrollLeft : 0; dayTab(c).then(() => { const y = document.getElementById('dayst'); if (y) y.scrollLeft = sl; }); };
+    window.__df = (k, v) => { if (k === 'c') gridCls = v; else gridTeacher = v; window.__day(dayOff); };
+    const shell = (body) => head() + `<main>${bar}<div class="dayst" id="dayst">${chips}</div>
+      <div style="display:flex;gap:6px;margin-bottom:12px"><select onchange="__df('c',this.value)"><option value="">${t('allClasses')}</option>${[...ADM_KEYS, 'common'].map((k) => `<option value="${k}" ${gridCls === k ? 'selected' : ''}>${k === 'common' ? t('commonCourse') : clsName(k)}</option>`).join('')}</select>${teachers.length ? `<select onchange="__df('t',this.value)"><option value="">${t('allTeachers')}</option>${teachers.map((p) => `<option value="${p.id}" ${gridTeacher === p.id ? 'selected' : ''}>${esc(p.full_name)}</option>`).join('')}</select>` : ''}</div>
+      <div id="dayl">${body}</div><a href="#/extra" class="card" style="display:block;text-decoration:none;color:var(--blue);font-weight:700">＋ ${t('extraT')} ›</a></main>${tabs('admin')}`;
+    const my = dayOff; $app.innerHTML = shell(`<div class="muted" style="margin-bottom:12px">${t('loading')}</div>`);
+    const { data: cls, error } = await sb.from('classes').select('*').gte('starts_at', dayAt(my).toISOString()).lt('starts_at', dayAt(my + 1).toISOString()).order('starts_at');
     const ids = (cls || []).map((x) => x.id);
     const { data: cs } = ids.length ? await sb.from('class_staff').select('*').in('class_id', ids) : { data: [] };
+    if (my !== dayOff || adminTab !== 'routine') return;
     const sm = Object.fromEntries((cs || []).map((x) => [x.class_id, x]));
-    const teachers = people.filter((p) => p.role === 'teacher' && p.approved);
-    const busy = (cl, tid) => (cls || []).some((o) => o.id !== cl.id && o.status !== 'cancelled' && sm[o.id] && sm[o.id].teacher_id === tid
-      && new Date(o.starts_at) < new Date(cl.ends_at || new Date(new Date(cl.starts_at).getTime() + 36e5)) && new Date(cl.starts_at) < new Date(o.ends_at || new Date(new Date(o.starts_at).getTime() + 36e5)));
-    const list = (cls || []).map((cl) => { const s = sm[cl.id] || {}; const cancelled = cl.status === 'cancelled';
-      return `<div class="card"><div class="row"><div class="sp"><b>${esc(cl.title)}</b> ${cancelled ? pill('p-bad', 'cancelledW') : ''}${s.need_sub ? ' ' + pill('p-warn', 'needSub') : ''}${!s.sub_confirmed && s.teacher_id ? ' ' + pill('p-warn', 'subUnconfirmed') : ''}
-        <div class="muted">${fmt(cl.starts_at)} ${!cancelled ? `<a class="pill p-ok" style="text-decoration:none" href="#/live/${cl.id}">${t('lvOpen')}</a>` : ''}</div><div class="muted">${t('teacherLbl')}: ${esc(byId[s.teacher_id] ? byId[s.teacher_id].full_name : '—')}</div>${s.need_sub && s.leave_reason ? `<div class="muted">${t('leaveWhy')}: ${esc(s.leave_reason)}</div>` : ''}</div></div>
-        ${cancelled ? `<div style="margin-top:8px"><button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit" onclick="__o('rx','${cl.id}')">${t('restore')}</button></div>` : `<div style="display:flex;gap:6px;margin-top:8px;align-items:center"><select id="sub-${cl.id}" style="height:38px;flex:1"><option value="">${t('pickSub')}</option>${teachers.map((p) => `<option value="${p.id}">${esc(p.full_name)}${busy(cl, p.id) ? ' — ' + t('busyW') : ''}</option>`).join('')}</select>
-          <button class="pill p-ok" style="border:0;cursor:pointer;font-family:inherit" onclick="__o('sub','${cl.id}')">${t('assignSub')}</button><button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit" onclick="__o('cx','${cl.id}')">${t('cancelClass')}</button></div>`}</div>`; }).join('');
-    $app.innerHTML = head() + `<main>${bar}<a href="#/extra" class="card" style="display:block;text-decoration:none;color:var(--blue);font-weight:700;margin-bottom:10px">＋ ${t('extraT')} ›</a>${list || `<div class="muted">${t('noClassesYet')}</div>`}</main>${tabs('admin')}`;
+    const tm = (d) => new Intl.DateTimeFormat(lang === 'bn' ? 'bn-BD' : 'en-GB', { hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date(d));
+    const b2 = (cls1, act, id, k) => `<button class="pill ${cls1}" style="border:0;cursor:pointer;font-family:inherit" onclick="event.stopPropagation();__o('${act}','${id}')">${t(k)}</button>`;
+    const list = (cls || []).filter((cl) => { const b = bm[cl.batch_id]; return (!gridCls || (b && (b.class_level || 'common') === gridCls)) && (!gridTeacher || (sm[cl.id] && sm[cl.id].teacher_id === gridTeacher)); }).map((cl) => {
+      const x = sm[cl.id] || {}, b = bm[cl.batch_id], can = cl.status === 'cancelled', tc = byId[x.teacher_id];
+      return `<div class="card bvc" style="${can ? 'opacity:.6' : ''}" onclick="__o('openB','${cl.batch_id}')"><div class="row"><div class="sp"><b style="font-size:17px">${tm(cl.starts_at)}</b> · ${esc(b ? b.subject || b.name : cl.title)}${b ? ' · ' + (b.class_level ? clsName(b.class_level) : t('commonCourse')) : ''}
+        <div style="margin-top:4px">${can ? pill('p-bad', 'cancelledW') : (tc ? `<span class="muted">${esc(tc.full_name)}</span>` : pill('p-bad', 'btMissing'))}${!cl.slot_id ? ' ' + pill('p-warn', 'extraCls') : ''}${x.need_sub ? ' ' + pill('p-warn', 'needSub') : ''}${tc && x.sub_confirmed === false ? ' ' + pill('p-warn', 'subUnconfirmed') : ''}</div>
+        ${x.need_sub && x.leave_reason ? `<div class="muted">${t('leaveWhy')}: ${esc(x.leave_reason)}</div>` : ''}</div><span class="muted" style="font-size:20px">›</span></div>
+        <div style="display:flex;gap:8px;margin-top:10px">${can ? b2('p-blue', 'rx', cl.id, 'restore') : `<a class="pill p-ok" style="text-decoration:none" onclick="event.stopPropagation()" href="#/live/${cl.id}">${t('lvOpen')}</a>` + b2('p-bad', 'cx', cl.id, 'cancelClass')}</div></div>`; }).join('');
+    const el = document.getElementById('dayl'); if (el) el.innerHTML = error ? esc(error.message) : list || `<div class="muted" style="margin-bottom:12px">${t('dNone')}</div>`;
   }
 
   // ---- Chapters (class -> subject -> chapter list) ----
@@ -660,22 +662,31 @@
 
   async function officeTab(c) {
     if (adminTab === 'batches') return batchesTab(c);
-    if (adminTab === 'routine') return routineTab(c);
+    if (adminTab === 'routine') return dayTab(c);
     if (adminTab === 'chapters') return chaptersTab(c);
-    return classesTab(c);
+    return dayTab(c);
   }
 
   // ---- Handler for office actions ----
   window.__o = async (act, id) => {
     let err = null;
     const reload = () => adminScreen();
-    if (act === 'rv') { routineView = id; slotEdit = null; return reload(); }
-    if (act === 'rb') { routineBatch = id; slotEdit = null; return reload(); }
-    if (act === 'gc') { gridCls = id; return reload(); }
-    if (act === 'gt') { gridTeacher = id; return reload(); }
     if (act === 'bEdit') { batchEdit = id; return reload(); }
-    if (act === 'rtB') { adminTab = 'routine'; routineView = 'batch'; routineBatch = id; batchEdit = null; return reload(); }
+    if (act === 'rtB') { adminTab = 'batches'; bvOne = id; bvRt = true; routineBatch = id; batchEdit = null; slotEdit = null; return reload(); }
+    if (act === 'openB') { adminTab = 'batches'; bvOne = id; bvRt = false; batchEdit = null; window.scrollTo(0, 0); return reload(); }
     if (act === 'sEdit') { slotEdit = id; return reload(); }
+    if (act === 'bDel') {
+      const [en, hw] = await Promise.all([sb.from('enrollments').select('*').eq('batch_id', id), sb.from('homeworks').select('id').eq('batch_id', id)]);
+      if (en.error || hw.error) { alert((en.error || hw.error).message); return; }
+      if (en.data.some((x) => x.status !== 'rejected') || hw.data.length) { alert(t('bdBlocked')); return; }
+      if (!confirm(t('bdConfirm'))) return;
+      let r = await sb.from('batches').delete().eq('id', id).select('id');
+      if (r.error && r.error.code === '23503') {
+        const e0 = (await sb.from('classes').delete().eq('batch_id', id)).error || (await sb.from('batch_slots').delete().eq('batch_id', id)).error;
+        r = e0 ? { error: e0 } : await sb.from('batches').delete().eq('id', id).select('id'); }
+      if (r.error || !r.data.length) { alert(r.error ? r.error.message : t('bdFail')); return; }
+      bvOne = null; bvRt = false; return reload();
+    }
     if (act === 'bAp') { err = (await sb.from('batches').update({ status: 'active', admin_note: null }).eq('id', id)).error;
       if (!err) err = (await sb.from('batch_slots').update({ approved: true }).eq('batch_id', id).eq('approved', false)).error;
       if (!err) await regen(null); }
@@ -697,7 +708,6 @@
       else if (s && s.approved) err = (await sb.from('batch_slots').update({ pending: { _delete: true } }).eq('id', id)).error;
       else err = (await sb.from('batch_slots').delete().eq('id', id)).error;
     }
-    else if (act === 'sub') { const v = document.getElementById('sub-' + id).value; if (!v) return; err = (await sb.from('class_staff').update({ teacher_id: v, sub_confirmed: false }).eq('class_id', id)).error; }
     else if (act === 'cx') { if (!confirm(t('cancelConfirm'))) return; err = (await sb.from('classes').update({ status: 'cancelled' }).eq('id', id)).error; }
     else if (act === 'rx') err = (await sb.from('classes').update({ status: 'scheduled' }).eq('id', id)).error;
     if (err) { alert(err.message || t('err')); return; }
@@ -1077,7 +1087,7 @@
     const pendE = enrolls.filter((e) => e.status === 'pending' && byId[e.student_id]);
     const bq = isAdmin ? batches.filter((b) => b.status === 'pending' || (b.status === 'active' && b.pending)).length + slots.filter((s) => (!s.approved && !(bm[s.batch_id] && bm[s.batch_id].status === 'pending')) || (s.approved && s.pending)).length : 0;
     const cnt = pendT.length + pendE.length + bq;
-    const tabsList = isAdmin ? ['pending', 'batches', 'routine', 'classes', 'chapters', 'student', 'teacher', 'parent', 'assistant', 'faculty'] : ['pending', 'batches', 'routine', 'classes', 'chapters', 'student', 'faculty'];
+    const tabsList = isAdmin ? ['pending', 'batches', 'routine', 'chapters', 'student', 'teacher', 'parent', 'assistant', 'faculty'] : ['pending', 'batches', 'routine', 'chapters', 'student', 'faculty'];
     const tabLabel = { pending: 'pendTab', student: 'studentsTab', teacher: 'teachersTab', parent: 'parentsTab', assistant: 'tabAssist', faculty: 'tabFaculty', batches: 'tabBatches', routine: 'tabRoutine', classes: 'tabClasses', chapters: 'tabChapters' };
     const clsTxt = (p) => (p.class_level ? (p.class_level === 'admission' ? t('admissionOpt') : t('classWord') + ' ' + num(p.class_level)) : '');
     const clsKey = (c) => (c === 'admission' ? t('admissionOpt') : num(c));
@@ -1165,7 +1175,7 @@
         showX();
       });
     }
-    window.__admTab = (k) => { adminTab = k; adminQ = ''; facEdit = null; batchEdit = null; slotEdit = null; bvOne = null; adminScreen(); };
+    window.__admTab = (k) => { adminTab = k; adminQ = ''; facEdit = null; batchEdit = null; slotEdit = null; bvOne = null; bvRt = false; dayOff = 0; gridCls = ''; gridTeacher = ''; adminScreen(); };
     window.__adm = async (act, id) => {
       let err = null;
       if (act === 'apT') err = (await sb.from('profiles').update({ approved: true }).eq('id', id)).error;
