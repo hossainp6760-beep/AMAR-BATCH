@@ -77,3 +77,14 @@ nav a b{filter:grayscale(1)}nav a.on b{filter:none}
 .quick{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .quick a{display:block;text-decoration:none;color:inherit}
 .qn{font-size:26px;font-weight:800;line-height:1.1}
+
+/* Admin batch navigator */
+.bvg{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.bvt{position:relative;background:#fff;border:1px solid #E5E5E5;border-radius:16px;padding:16px 12px;cursor:pointer}
+.bvt .bvn{font-size:22px;font-weight:800;margin-bottom:4px}
+.bvr{background:#E5484D;color:#fff;border-radius:999px;padding:1px 8px;font-size:12px;font-weight:700;margin-right:6px}
+.bvt .bvr{position:absolute;top:10px;right:10px;margin:0}
+.bvc{cursor:pointer}
+.bvq{margin:0 0 10px;width:100%;box-sizing:border-box}
+.bvcr{margin:4px 0 10px;font-size:14px;color:var(--muted)}
+.bvcr a{color:var(--ink);font-weight:700;cursor:pointer}

@@ -266,8 +266,10 @@
   const dayName = (d) => DAYS[lang][d];
   const fmtT = (st) => (st ? new Intl.DateTimeFormat(lang === 'bn' ? 'bn-BD' : 'en-GB', { hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date('1970-01-01T' + String(st).slice(0, 5) + ':00')) : '');
   const toMin = (st) => { const p = String(st).split(':'); return (+p[0]) * 60 + (+p[1]); };
-  const clsName = (c) => (c === 'admission' ? t('admissionOpt') : t('classWord') + ' ' + num(c));
+  const clsName = (c) => (c === 'ssc' ? t('sscOpt') : c === 'admission' ? t('admissionOpt') : t('classWord') + ' ' + num(c));
   const pill = (cls, k) => `<span class="pill ${cls}">${t(k)}</span>`;
+  const ADM_KEYS = ['5', '6', '7', '8', '9', '10', '11', '12', 'admission', 'ssc'];
+  let bvCls = null, bvSub = null, bvQ = '';
   let batchEdit = null, routineView = 'batch', routineBatch = '', slotEdit = null, gridCls = '', gridTeacher = '';
 
   async function regen(slotId) {
@@ -308,22 +310,60 @@
 
   // ---- Batches tab ----
   function batchesTab(c) {
-    const { head, bar, isAdmin, people, byId, batches, enrolls } = c;
+    const { head, bar, isAdmin, people, byId, batches, enrolls, csub, slots } = c;
     const staffAll = people.filter((p) => (p.role === 'teacher' || p.role === 'assistant') && p.approved);
     const cur = batchEdit && batchEdit !== 'new' ? batches.find((b) => b.id === batchEdit) : null;
     const cnt = (id) => enrolls.filter((e) => e.batch_id === id && e.status === 'approved').length;
     const stPill = (b) => (b.status === 'active' ? pill('p-ok', 'stActive') : b.status === 'returned' ? pill('p-bad', 'stReturned') : pill('p-warn', 'stPending')) + (b.status === 'active' && b.pending ? ' ' + pill('p-warn', 'changeReq') : '');
-    const list = batches.length ? batches.map((b) => { const n = cnt(b.id); const over = b.capacity && n > b.capacity;
-      return `<div class="card"><div class="row"><div class="sp"><b>${esc(b.subject || b.name)}</b> ${stPill(b)}<div class="muted">${esc(b.name)} · ${b.class_level ? clsName(b.class_level) : ''}${b.fee ? ' · ৳' + num(b.fee) : ''}</div>
+    const bSub = (b) => b.subject || b.name;
+    const bCls = (b) => b.class_level || 'common';
+    const schedTxt = (b) => { const ss = slots.filter((x) => x.batch_id === b.id && x.approved).sort((p, q) => DAY_ORDER.indexOf(+p.day) - DAY_ORDER.indexOf(+q.day) || toMin(p.start_time) - toMin(q.start_time));
+      return ss.length ? ss.map((x) => dayName(x.day) + ' ' + fmtT(x.start_time)).join(' · ') : t('noSlots'); };
+    const firstMin = (b) => { const m = slots.filter((x) => x.batch_id === b.id && x.approved).map((x) => toMin(x.start_time)); return m.length ? Math.min(...m) : 9999; };
+    const isPend = (b) => b.status === 'pending' || (b.status === 'active' && b.pending);
+    const bCard = (b) => { const n = cnt(b.id); const over = b.capacity && n > b.capacity;
+      return `<div class="card"><div class="row"><div class="sp"><b>${esc(bSub(b))}</b> ${stPill(b)}<div class="muted">${esc(b.name)}${b.class_level ? ' · ' + clsName(b.class_level) : ''}${b.fee ? ' · ৳' + num(b.fee) : ''}</div>
+        <div class="muted">🕒 ${esc(schedTxt(b))}</div>
         <div class="muted" style="${over ? 'color:#B42318;font-weight:700' : ''}">${t('seats')}: ${num(n)}${b.capacity ? ' / ' + num(b.capacity) : ''}${over ? ' ⚠' : ''}${b.is_open ? '' : ' · ' + t('admClosed')}</div>
         ${b.status === 'returned' && b.admin_note ? `<div class="muted" style="color:#B42318">${t('note')}: ${esc(b.admin_note)}</div>` : ''}</div>
-        <button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit" onclick="__o('bEdit','${b.id}')">${t('fEdit')}</button></div></div>`; }).join('') : `<div class="muted">${t('noBatch')}</div>`;
+        <button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit" onclick="__o('bEdit','${b.id}')">${t('fEdit')}</button></div></div>`; };
+    const bvCard = (ico, title, sub, red, act) => `<div class="card bvc" onclick="${act}"><div class="row"><div class="sp"><b>${title}</b><div class="muted">${sub}</div></div>${red ? `<span class="bvr">${num(red)}</span>` : ''}<span class="muted" style="font-size:20px">›</span></div></div>`;
+    const crumb = () => { const parts = [`<a onclick="__bv('c','')">${t('tabBatches')}</a>`];
+      if (bvCls) parts.push(bvCls === 'pend' ? `<a onclick="__bv('c','pend')">${t('bvPend')}</a>` : `<a onclick="__bv('c','${bvCls}')">${bvCls === 'common' ? t('commonCourse') : clsName(bvCls)}</a>`);
+      if (bvSub) parts.push(`<b>${esc(bvSub)}</b>`);
+      return `<div class="bvcr">${parts.join(' › ')}</div>`; };
+    const drawList = () => {
+      const q = bvQ.trim().toLowerCase();
+      if (q) { const r = batches.filter((b) => (bSub(b) + ' ' + b.name).toLowerCase().includes(q)); return r.length ? r.map(bCard).join('') : `<div class="muted">${t('noBatch')}</div>`; }
+      if (!bvCls) {
+        const pc = batches.filter(isPend).length;
+        const keys = [...ADM_KEYS, 'common'];
+        return (pc ? `<div class="card bvc" style="border-color:#F3B4B4;background:#FFF5F5" onclick="__bv('c','pend')"><div class="row"><div class="sp"><b style="color:#B42318">${t('bvPend')}</b></div><span class="bvr">${num(pc)}</span><span class="muted" style="font-size:20px">›</span></div></div>` : '')
+          + `<div class="bvg">` + keys.map((k) => { const l = batches.filter((b) => bCls(b) === k); const p = l.filter(isPend).length; const st = l.reduce((a, b) => a + cnt(b.id), 0);
+            return `<div class="bvt" onclick="__bv('c','${k}')">${p ? `<span class="bvr">${num(p)}</span>` : ''}<div class="bvn">${k === 'common' ? t('commonCourse') : k === 'ssc' ? t('sscOpt') : k === 'admission' ? t('admissionOpt') : num(k)}</div><div class="muted">${num(l.length)} ${t('bvBatch')} · ${num(st)} ${t('bvStd')}</div></div>`; }).join('') + `</div>`;
+      }
+      if (bvCls === 'pend') { const r = batches.filter(isPend); return r.length ? r.map(bCard).join('') : `<div class="muted">${t('nothingPending')}</div>`; }
+      const inCls = batches.filter((b) => bCls(b) === bvCls);
+      if (!bvSub) { const m = {}; const cs = csub.filter((x) => x.class_level === bvCls);
+        cs.forEach((x) => { m[x.subject] = m[x.subject] || []; });
+        inCls.forEach((b) => { (m[bSub(b)] = m[bSub(b)] || []).push(b); });
+        const idOf = Object.fromEntries(cs.map((x) => [x.subject, x.id]));
+        const ks = Object.keys(m).sort((x, y) => (cs.findIndex((z) => z.subject === x) + 1 || 999) - (cs.findIndex((z) => z.subject === y) + 1 || 999));
+        return (ks.length ? ks.map((k) => `<div class="card bvc" onclick="__bv('s','${encodeURIComponent(k)}')"><div class="row"><div class="sp"><b>${esc(k)}</b><div class="muted">${num(m[k].length)} ${t('bvBatch')} · ${num(m[k].reduce((a, b) => a + cnt(b.id), 0))} ${t('bvStd')}</div></div>${m[k].filter(isPend).length ? `<span class="bvr">${num(m[k].filter(isPend).length)}</span>` : ''}${idOf[k] ? `<button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit;margin-right:6px" onclick="event.stopPropagation();__bvDel('${idOf[k]}')">✕</button>` : ''}<span class="muted" style="font-size:20px">›</span></div></div>`).join('') : `<div class="muted">${t('bvNoSub')}</div>`)
+          + `<div class="card" style="margin-top:10px"><label style="margin-top:0">＋ ${t('bvAddSub')}</label><div style="display:flex;gap:6px"><input id="bvnew" style="flex:1" placeholder="${esc(t('facSubject'))}"><button class="btn" style="flex:none;width:80px" onclick="__bvAdd()">${t('fSave')}</button></div></div>`; }
+      const r = inCls.filter((b) => bSub(b) === bvSub).sort((x, y) => (isPend(y) - isPend(x)) || firstMin(x) - firstMin(y));
+      return r.length ? r.map(bCard).join('') : `<div class="muted">${t('noBatch')}</div>`;
+    };
+    const list = '';
     const sel = cur ? cur.staff_ids || [] : [];
-    const val = (k) => (cur ? esc(cur[k] == null ? '' : cur[k]) : '');
+    const pre = !cur && bvCls && bvCls !== 'pend' ? (bvCls === 'common' ? '' : bvCls) : '';
+    const val = (k) => (cur ? esc(cur[k] == null ? '' : cur[k]) : (k === 'subject' && bvSub && !cur ? esc(bvSub) : ''));
+    const subOpts = (cl) => [...new Set(csub.filter((x) => !cl || x.class_level === cl).map((x) => x.subject))].map((x) => `<option value="${esc(x)}">`).join('');
+    window.__bcCh = (v) => { const d = document.getElementById('subjList2'); if (d) d.innerHTML = subOpts(v); };
     const form = batchEdit ? `<div class="card"><h3 style="margin-top:0">${cur ? t('fEdit') : t('newBatch')}</h3>
       <label style="margin-top:0">${t('batchName')}</label><input id="bn" value="${val('name')}">
-      <label>${t('facSubject')}</label><input id="bs" list="subjList2" value="${val('subject')}"><datalist id="subjList2">${['গণিত', 'উচ্চতর গণিত', 'পদার্থবিজ্ঞান', 'রসায়ন', 'জীববিজ্ঞান', 'ইংরেজি', 'বাংলা', 'আইসিটি', 'সাধারণ বিজ্ঞান'].map((s) => `<option value="${s}">`).join('')}</datalist>
-      <label>${t('classLbl')}</label><select id="bc"><option value="">—</option>${CLASS_KEYS.map((k) => `<option value="${k}" ${cur && cur.class_level === k ? 'selected' : ''}>${clsName(k)}</option>`).join('')}</select>
+      <label>${t('facSubject')}</label><input id="bs" list="subjList2" value="${val('subject')}"><datalist id="subjList2">${subOpts(cur ? cur.class_level : pre)}</datalist>
+      <label>${t('classLbl')}</label><select id="bc" onchange="__bcCh(this.value)"><option value="">—</option>${ADM_KEYS.map((k) => `<option value="${k}" ${(cur ? cur.class_level === k : pre === k) ? 'selected' : ''}>${clsName(k)}</option>`).join('')}</select>
       <label>${t('feeLbl')}</label><input id="bf" type="number" inputmode="numeric" value="${val('fee')}">
       <label>${t('startDate')}</label><input id="bd" type="date" value="${val('start_date')}">
       <label>${t('capLbl')}</label><input id="bcap" type="number" inputmode="numeric" value="${val('capacity')}">
@@ -334,7 +374,14 @@
       ${!isAdmin ? `<div class="muted" style="font-size:12px;margin-top:8px">${t('needsApproval')}</div>` : ''}
       <div class="err" id="berr"></div><div style="height:10px"></div>
       <div style="display:flex;gap:8px"><button class="btn" id="bsave" style="flex:1">${t('fSave')}</button><button class="btn" id="bcancel" style="flex:none;width:100px;background:#E3E8F3;color:var(--ink)">${t('fCancel')}</button></div></div>` : '';
-    $app.innerHTML = head() + `<main>${bar}${batchEdit ? '' : `<button class="btn" id="badd" style="margin-bottom:12px">＋ ${t('newBatch')}</button>`}${form}${batchEdit ? '' : list}</main>${tabs('admin')}`;
+    $app.innerHTML = head() + `<main>${bar}${batchEdit ? '' : `<button class="btn" id="badd" style="margin-bottom:12px">＋ ${t('newBatch')}</button><input id="bvq" class="bvq" placeholder="${t('bvSearch')}" value="${esc(bvQ)}">${bvQ.trim() ? '' : (bvCls ? crumb() : '')}<div id="bvl">${drawList()}</div>`}${form}</main>${tabs('admin')}`;
+    const bvq = document.getElementById('bvq');
+    if (bvq) bvq.oninput = () => { bvQ = bvq.value; const el = document.getElementById('bvl'); if (el) el.innerHTML = drawList(); };
+    window.__bvAdd = async () => { const v = (document.getElementById('bvnew').value || '').trim(); if (!v || !bvCls || bvCls === 'pend') return;
+      const pos = csub.filter((x) => x.class_level === bvCls).length + 1;
+      const { error } = await sb.from('class_subjects').insert({ class_level: bvCls, subject: v, position: pos }); if (error) { alert(error.message); return; } adminScreen(); };
+    window.__bvDel = async (id) => { if (!confirm(t('bvDelConfirm'))) return; const { error } = await sb.from('class_subjects').delete().eq('id', id); if (error) { alert(error.message); return; } adminScreen(); };
+    window.__bv = (k, v) => { if (k === 'c') { bvCls = v || null; bvSub = null; } else bvSub = decodeURIComponent(v); bvQ = ''; adminScreen(); };
     const badd = document.getElementById('badd'); if (badd) badd.onclick = () => { batchEdit = 'new'; adminScreen(); };
     const bcancel = document.getElementById('bcancel'); if (bcancel) bcancel.onclick = () => { batchEdit = null; adminScreen(); };
     const bsave = document.getElementById('bsave');
@@ -443,13 +490,13 @@
   // ---- Chapters (class -> subject -> chapter list) ----
   let chClass = '9';
   async function chaptersTab(c) {
-    const { head, bar, batches } = c;
+    const { head, bar, batches, csub } = c;
     $app.innerHTML = head() + `<main>${bar}${t('loading')}</main>${tabs('admin')}`;
     const { data } = await sb.from('chapters').select('*').eq('class_level', chClass).order('subject').order('position');
     const rows = (data || []).slice().sort((x, y) => (x.position || 0) - (y.position || 0) || chKey(x) - chKey(y));
     chRows = rows;
     const bySub = {}; rows.forEach((r) => { (bySub[r.subject] = bySub[r.subject] || []).push(r); });
-    const subs = [...new Set([...rows.map((r) => r.subject), ...(batches || []).filter((b) => b.class_level === chClass && b.subject).map((b) => b.subject)])];
+    const subs = [...new Set([...(csub || []).filter((x) => x.class_level === chClass).map((x) => x.subject), ...rows.map((r) => r.subject), ...(batches || []).filter((b) => b.class_level === chClass && b.subject).map((b) => b.subject)])];
     const chips = CLASS_KEYS.map((k) => `<button onclick="__ch('cls','${k}')" style="flex:none;border:0;border-radius:999px;padding:8px 14px;font:700 13px inherit;font-family:inherit;cursor:pointer;${chClass === k ? 'background:var(--blue);color:#fff' : 'background:#E3E8F3;color:var(--ink)'}">${clsName(k)}</button>`).join('');
     const list = Object.keys(bySub).map((s) => `<div class="card"><b>${esc(s)}</b> <span class="muted">(${num(bySub[s].length)})</span><div class="chb">${bySub[s].map((r, i) => `<div class="row chr" data-id="${r.id}" style="padding:6px 0;border-top:1px solid #EEF1F7;background:#fff"><span class="chh" style="touch-action:none;cursor:grab;font-size:22px;padding:4px 10px 4px 2px;color:#8A8E95;user-select:none">☰</span><div class="sp">${esc(r.name)}</div><button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit" onclick="__ch('del','${r.id}')">✕</button></div>`).join('')}</div></div>`).join('');
     $app.innerHTML = head() + `<main>${bar}
@@ -909,16 +956,17 @@
     const isAdmin = me.role === 'admin';
     const head = () => top(t('adminT'), me.full_name, null, avatar(me, 44));
     $app.innerHTML = head() + `<main>${t('loading')}</main>${tabs('admin')}`;
-    const [pr, enAll, bt, fc, sl] = await Promise.all([
+    const [pr, enAll, bt, fc, sl, csr] = await Promise.all([
       sb.from('profiles').select('*').order('created_at', { ascending: false }),
       sb.from('enrollments').select('*'),
       sb.from('batches').select('*'),
       sb.from('faculty').select('*').order('full_name'),
-      sb.from('batch_slots').select('*')]);
+      sb.from('batch_slots').select('*'),
+      sb.from('class_subjects').select('*').order('position')]);
     if (pr.error) { $app.innerHTML = head() + `<main><div class="card">${esc(pr.error.message)}</div></main>${tabs('admin')}`; return; }
     const people = pr.data || []; const byId = Object.fromEntries(people.map((p) => [p.id, p]));
     const bm = Object.fromEntries((bt.data || []).map((b) => [b.id, b]));
-    const enrolls = enAll.data || []; const faculty = fc.data || []; const batches = bt.data || []; const slots = sl.data || [];
+    const enrolls = enAll.data || []; const faculty = fc.data || []; const batches = bt.data || []; const slots = sl.data || []; const csub = csr.data || [];
     const pendT = isAdmin ? people.filter((p) => p.role === 'teacher' && !p.approved) : [];
     const pendE = enrolls.filter((e) => e.status === 'pending' && byId[e.student_id]);
     const bq = isAdmin ? batches.filter((b) => b.status === 'pending' || (b.status === 'active' && b.pending)).length + slots.filter((s) => !s.approved || s.pending).length : 0;
@@ -955,7 +1003,7 @@
           return row(p, btn('p-ok', 'apE', e.id, 'approve') + btn('p-bad', 'rjE', e.id, 'reject'), `<div class="muted">→ <b style="color:var(--ink)">${esc(b ? (b.subject || b.name) : '')}</b></div>`); }).join('') : `<div class="muted">${t('nothingPending')}</div>`);
       $app.innerHTML = head() + `<main>${bar}${body}${isAdmin ? pendApprovals({ batches, slots, byId, bm }) : ''}</main>${tabs('admin')}`;
     } else if (['batches', 'routine', 'classes', 'chapters'].includes(adminTab)) {
-      await officeTab({ head, bar, isAdmin, people, byId, batches, slots, bm, enrolls });
+      await officeTab({ head, bar, isAdmin, people, byId, batches, slots, bm, enrolls, csub });
     } else if (adminTab === 'faculty') {
       const cur = facEdit && facEdit !== 'new' ? faculty.find((f) => f.id === facEdit) : null;
       const sel = cur ? cur.classes || [] : [];
