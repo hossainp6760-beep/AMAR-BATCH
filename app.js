@@ -1205,7 +1205,7 @@
         <div class="card"><b>${t('stBatches')}</b>${mine.map((e) => { const b = bm[e.batch_id]; const by = isAdmin && byId[e.approved_by]; return `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;margin-top:8px"><div class="sp"><b>${esc(b ? b.subject || b.name : '—')}</b>${b ? `<div class="muted">${esc(lvlName(lvl(b)) + ' · ' + slotLines(slots, b)[0])}</div>` : ''}${by ? `<div class="muted" style="font-size:12px">${t('approvedBy')}: ${esc(by.full_name)}</div>` : ''}</div><button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit" onclick="__st('rem','${e.id}')">${t('stRem')}</button></div>`; }).join('') || `<div class="muted" style="margin-top:6px">${t('stNoB')}</div>`}
           <label>＋ ${t('stAdd')}</label><select onchange="__st('add','',this)"><option value="">—</option>${near.length ? `<optgroup label="${esc(t('stNear'))}">${near.map(bo).join('')}</optgroup>` : ''}${far.length ? `<optgroup label="${esc(t('stFar'))}">${far.map(bo).join('')}</optgroup>` : ''}</select></div>
         ${isAdmin ? `<div class="card"><label style="margin-top:0">${t('stChange')}</label><select onchange="__st('lvl','',this)"><option value="">—</option>${CLASS_KEYS.map((k) => `<option value="${k}" ${p.class_level === k ? 'selected' : ''}>${clsName(k)}</option>`).join('')}</select>
-          <div style="display:flex;gap:8px;margin-top:16px"><button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit;padding:10px 14px" onclick="__adm('mkA','${p.id}')">${t('mkA')}</button><button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit;padding:10px 14px" onclick="__adm('del','${p.id}')">${t('del')}</button></div></div>` : ''}`);
+          <div style="display:flex;gap:8px;margin-top:16px"><button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit;padding:10px 14px" onclick="__adm('del','${p.id}')">${t('del')}</button></div></div>` : ''}`);
     }
     stOne = null;
     const browse = () => {
@@ -1213,7 +1213,7 @@
         const nc = of('nocls').length, nb = of('none').length;
         const flag = (k, n) => (n ? `<div class="card bvc" onclick="__st('cls','${k}')"><div class="row"><div class="sp"><b>${kName(k)}</b></div><span class="bvr">${num(n)}</span><span class="muted" style="font-size:20px">›</span></div></div>` : '');
         return `<div class="muted" style="margin-bottom:10px">${t('stTotal')}: <b style="color:var(--ink)">${num(studs.length)}</b></div>` + flag('nocls', nc) + flag('none', nb)
-          + `<div class="bvg">${[...ADM_KEYS, 'common'].map((k) => `<div class="bvt" onclick="__st('cls','${k}')"><div class="bvn">${/^\d+$/.test(k) ? num(k) : lvlName(k)}</div><div class="muted">${num(of(k).length)} ${t('bvStd')}</div></div>`).join('')}</div>`;
+          + `<div class="bvg" style="margin-top:12px">${[...ADM_KEYS, 'common'].map((k) => `<div class="bvt" onclick="__st('cls','${k}')"><div class="bvn">${/^\d+$/.test(k) ? num(k) : lvlName(k)}</div><div class="muted">${num(of(k).length)} ${t('bvStd')}</div></div>`).join('')}</div>`;
       }
       const bs = batches.filter((b) => b.status === 'active' && lvl(b) === stCls);
       if (stBatch && !bs.some((b) => b.id === stBatch)) stBatch = null;
@@ -1322,14 +1322,18 @@
         facEdit = null; adminScreen();
       };
     } else {
-      $app.innerHTML = head() + `<main>${bar}${searchBox}<div id="alist"></div></main>${tabs('admin')}`;
+      $app.innerHTML = head() + `<main>${bar}${searchBox}<div id="alist"></div>${adminTab === 'assistant' && isAdmin ? `<div class="card"><b>＋ ${t('asAdd')}</b><div class="muted" style="font-size:14px;margin:6px 0 10px">${t('asHow')}</div><input id="asq" inputmode="tel" placeholder="${esc(t('phonePh'))}"><div id="asr" style="margin-top:10px"></div></div>` : ''}</main>${tabs('admin')}`;
+      const asq = document.getElementById('asq');
+      if (asq) asq.oninput = () => { const q = asq.value.trim(); const el = document.getElementById('asr');
+        if (q.length < 11) { el.innerHTML = ''; return; }
+        const f = people.filter((p) => p.phone === q && !['admin', 'assistant'].includes(p.role));
+        el.innerHTML = f.length ? f.map((p) => row(p, btn('p-ok', 'mkA', p.id, 'mkA'), `<div class="muted">${t({ student: 'roleStudent', teacher: 'roleTeacher', parent: 'roleParent' }[p.role])}</div>`)).join('') : `<div class="muted">${t('noUsers')}</div>`; };
       wireSearch(() => {
         const list = match(people.filter((p) => p.role === adminTab), ['full_name', 'student_code', 'phone', 'subject']);
         document.getElementById('alist').innerHTML = list.length ? list.map((p) => {
           let acts = '';
           if (isAdmin) {
             if (p.role === 'teacher' && !p.approved) acts += btn('p-ok', 'apT', p.id, 'approve');
-            if (p.role !== 'assistant' && p.role !== 'teacher') acts += btn('p-blue', 'mkA', p.id, 'mkA');
             acts += btn('p-bad', 'del', p.id, 'del');
           }
           return row(p, acts, enrInfo(p));
