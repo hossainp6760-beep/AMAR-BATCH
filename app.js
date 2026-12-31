@@ -86,10 +86,10 @@
       const sid = document.getElementById('sid').value.trim().toLowerCase();
       const pw = document.getElementById('pw').value;
       const { error } = await sb.auth.signInWithPassword({ email: authEmail(sid), password: pw });
-      if (error) { document.getElementById('err').textContent = t('badLogin'); return; }
+      if (error) { document.getElementById('err').textContent = t(error.code === 'user_banned' || /banned/i.test(error.message || '') ? 'suMsg' : 'badLogin'); return; }
       await boot();
       if (!me) { document.getElementById('err').textContent = 'Profile error: ' + (window.__bootErr || 'unknown'); return; }
-      const ok = loginRole === 'teacher' ? (me.role === 'teacher' || me.role === 'admin') : me.role === loginRole;
+      const ok = loginRole === 'teacher' ? ['teacher', 'admin', 'assistant'].includes(me.role) : me.role === loginRole;
       if (!ok) { await sb.auth.signOut(); me = null; document.getElementById('err').textContent = t('wrongRole'); return; }
       if (location.hash === '#/home') render(); else location.hash = '#/home';
     };
@@ -814,12 +814,12 @@
     const sids = (eq.data || []).map((e) => e.student_id);
     const lvl = b ? b.class_level || 'common' : '', subj = b ? b.subject || '' : '';
     const [pr, at, rc, ch, lg] = await Promise.all([
-      sids.length ? sb.from('profiles').select('id,full_name,student_code,photo_url').in('id', sids) : { data: [] },
+      sids.length ? sb.from('profiles').select('*').in('id', sids) : { data: [] },
       sb.from('attendance').select('*').eq('class_id', id),
       sb.from('recitations').select('*').eq('class_id', id).order('created_at'),
       sb.from('chapters').select('*').eq('class_level', lvl).eq('subject', subj).order('position'),
       sb.from('class_logs').select('*').eq('batch_id', cl.batch_id).lte('taught_at', cl.starts_at).order('taught_at', { ascending: false }).limit(10)]);
-    const studs = (pr.data || []).slice().sort((x, y) => (x.full_name || '').localeCompare(y.full_name || '', 'bn'));
+    const studs = (pr.data || []).filter((x) => !x.suspended).sort((x, y) => (x.full_name || '').localeCompare(y.full_name || '', 'bn'));
     const att = Object.fromEntries((at.data || []).map((a) => [a.student_id, a.status]));
     let recs = rc.data || [];
     let chaps = chSort(ch.data);
@@ -1156,6 +1156,8 @@
   }
 
 
+  const rpcMsg = (e) => { const k = ['NOT_ALLOWED', 'NAME_NEEDED', 'PHONE_BAD', 'PHONE_TAKEN', 'PW_SHORT'].find((x) => (e.message || '').includes(x)); return k ? t({ NOT_ALLOWED: 'peNo', NAME_NEEDED: 'nameNeed', PHONE_BAD: 'phoneBad', PHONE_TAKEN: 'peTaken', PW_SHORT: 'pwShort' }[k]) : e.message || t('err'); };
+  let stEdit = false;
   let adminTab = 'pending', adminQ = '', facEdit = null, stCls = null, stBatch = null, stOne = null;
   // the server returns at most 1000 rows per call, so read page by page
   async function fetchAll(mk) {
@@ -1174,14 +1176,16 @@
     const of = (k) => (k === 'none' ? studs.filter((p) => !anyB.has(p.id)) : k === 'nocls' ? studs.filter((p) => !p.class_level) : studs.filter((p) => inCls(p, k)));
     const kName = (k) => (k === 'none' ? t('stNoB') : k === 'nocls' ? t('stNoCls') : lvlName(k));
     const bName = (b) => `${b.subject || b.name} · ${slotLines(slots, b)[0]}`;
-    const sRow = (p) => `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;gap:12px;align-items:center;cursor:pointer" onclick="__st('one','${p.id}')">${avatar(p, 42)}<div class="sp" style="min-width:0"><b>${esc(p.full_name)}</b><div class="muted">${esc(p.student_code || '')}</div></div><span class="muted" style="font-size:20px">›</span></div>`;
+    const sRow = (p) => `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;gap:12px;align-items:center;cursor:pointer" onclick="__st('one','${p.id}')">${avatar(p, 42)}<div class="sp" style="min-width:0"><b>${esc(p.full_name)}</b><div class="muted">${esc(p.student_code || '')}</div></div>${p.suspended ? pill('p-bad', 'suPill') : ''}<span class="muted" style="font-size:20px">›</span></div>`;
     const listHtml = (l) => (l.length ? `<div class="card" style="padding-top:4px">${l.slice().sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '', 'bn')).map(sRow).join('')}</div>` : `<div class="muted">${t('noUsers')}</div>`);
     const show = (body) => { $app.innerHTML = head() + `<main>${bar}${body}</main>${tabs('admin')}`; };
     window.__st = async (act, v, el) => {
       let e = null;
       if (act === 'cls') { stCls = v || null; stBatch = null; stOne = null; }
       else if (act === 'b') { stBatch = v || null; }
-      else if (act === 'one') { stOne = v || null; window.scrollTo(0, 0); }
+      else if (act === 'ed') { stEdit = !!v; return studentsTab(c); }
+      else if (act === 'save') { const g = (x) => document.getElementById(x).value; const r = await sb.rpc('staff_update_person', { uid: stOne, p_name: g('pen'), p_phone: g('pep'), p_guardian: g('peg'), p_school: g('pes') }); if (r.error) { document.getElementById('peerr').textContent = rpcMsg(r.error); return; } stEdit = false; }
+      else if (act === 'one') { stEdit = false; stOne = v || null; window.scrollTo(0, 0); }
       else if (act === 'add') { const bid = el.value; if (!bid) return; el.disabled = true;
         const old = enrolls.find((x) => x.student_id === stOne && x.batch_id === bid);
         e = old ? (await sb.from('enrollments').update({ status: 'approved' }).eq('id', old.id)).error : (await sb.from('enrollments').insert({ student_id: stOne, batch_id: bid, status: 'approved' })).error; }
@@ -1199,13 +1203,15 @@
       const bo = (b) => `<option value="${b.id}">${esc(lvlName(lvl(b)) + ' · ' + bName(b))}</option>`;
       const par = people.filter((x) => x.role === 'parent' && x.parent_of === p.id);
       return show(`<div class="bvcr"><a onclick="__st('one','')">‹ ${t('back')}</a></div>
-        <div class="card"><div class="row" style="gap:14px;align-items:center">${avatar(p, 60)}<div class="sp"><b style="font-size:19px">${esc(p.full_name)}</b><div class="muted">${esc(p.student_code || '')}</div><div class="muted">${p.class_level ? clsName(p.class_level) : `<span style="color:#B42318">${t('stNoCls')}</span>`}${p.school ? ' · ' + esc(p.school) : ''}</div></div></div>
-          <div style="margin-top:10px">${tel(t('stOwn'), p.phone)}${tel(t('stGuard') + (par.length ? ' · ' + esc(par[0].full_name) : ''), p.guardian_phone)}</div>
+        <div class="card"><div class="row" style="gap:14px;align-items:center">${avatar(p, 60)}<div class="sp"><b style="font-size:19px">${esc(p.full_name)}</b>${p.suspended ? ' ' + pill('p-bad', 'suPill') : ''}<div class="muted">${esc(p.student_code || '')}</div><div class="muted">${p.class_level ? clsName(p.class_level) : `<span style="color:#B42318">${t('stNoCls')}</span>`}${p.school ? ' · ' + esc(p.school) : ''}</div></div></div>
+          ${stEdit ? `<div style="margin-top:10px"><label>${t('fullName')}</label><input id="pen" value="${esc(p.full_name)}"><label>${t('stOwn')}</label><input id="pep" type="tel" inputmode="numeric" placeholder="${esc(t('phonePh'))}" value="${esc(p.phone || '')}"><label>${t('stGuard')}</label><input id="peg" type="tel" inputmode="numeric" placeholder="${esc(t('phonePh'))}" value="${esc(p.guardian_phone || '')}"><label>${t('schoolLbl')}</label><input id="pes" value="${esc(p.school || '')}"><div class="err" id="peerr"></div><div style="display:flex;gap:8px;margin-top:10px"><button class="btn" style="flex:1" onclick="__st('save')">${t('fSave')}</button><button class="btn" style="flex:none;width:100px;background:#E3E8F3;color:var(--ink)" onclick="__st('ed','')">${t('fCancel')}</button></div></div>`
+          : `<div style="margin-top:10px">${tel(t('stOwn'), p.phone)}${tel(t('stGuard') + (par.length ? ' · ' + esc(par[0].full_name) : ''), p.guardian_phone)}</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px"><button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit;padding:10px 14px" onclick="__st('ed','1')">✎ ${t('peEdit')}</button><button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit;padding:10px 14px" onclick="__adm('pw','${p.id}')">${t('pePw')}</button></div>`}
           <a class="btn" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:10px" href="#/progress/${p.id}">${t('pgOpen')}</a></div>
         <div class="card"><b>${t('stBatches')}</b>${mine.map((e) => { const b = bm[e.batch_id]; const by = isAdmin && byId[e.approved_by]; return `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;margin-top:8px"><div class="sp"><b>${esc(b ? b.subject || b.name : '—')}</b>${b ? `<div class="muted">${esc(lvlName(lvl(b)) + ' · ' + slotLines(slots, b)[0])}</div>` : ''}${by ? `<div class="muted" style="font-size:12px">${t('approvedBy')}: ${esc(by.full_name)}</div>` : ''}</div><button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit" onclick="__st('rem','${e.id}')">${t('stRem')}</button></div>`; }).join('') || `<div class="muted" style="margin-top:6px">${t('stNoB')}</div>`}
           <label>＋ ${t('stAdd')}</label><select onchange="__st('add','',this)"><option value="">—</option>${near.length ? `<optgroup label="${esc(t('stNear'))}">${near.map(bo).join('')}</optgroup>` : ''}${far.length ? `<optgroup label="${esc(t('stFar'))}">${far.map(bo).join('')}</optgroup>` : ''}</select></div>
         ${isAdmin ? `<div class="card"><label style="margin-top:0">${t('stChange')}</label><select onchange="__st('lvl','',this)"><option value="">—</option>${CLASS_KEYS.map((k) => `<option value="${k}" ${p.class_level === k ? 'selected' : ''}>${clsName(k)}</option>`).join('')}</select>
-          <div style="display:flex;gap:8px;margin-top:16px"><button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit;padding:10px 14px" onclick="__adm('del','${p.id}')">${t('del')}</button></div></div>` : ''}`);
+          <div style="display:flex;gap:8px;margin-top:16px"><button class="pill ${p.suspended ? 'p-ok' : 'p-warn'}" style="border:0;cursor:pointer;font-family:inherit;padding:10px 14px" onclick="__adm('${p.suspended ? 'un' : 'su'}','${p.id}')">${t(p.suspended ? 'suOpen' : 'suDo')}</button><button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit;padding:10px 14px" onclick="__adm('del','${p.id}')">${t('del')}</button></div></div>` : ''}`);
     }
     stOne = null;
     const browse = () => {
@@ -1334,9 +1340,9 @@
           let acts = '';
           if (isAdmin) {
             if (p.role === 'teacher' && !p.approved) acts += btn('p-ok', 'apT', p.id, 'approve');
-            acts += btn('p-bad', 'del', p.id, 'del');
+            acts += btn('p-blue', 'pw', p.id, 'pePw') + (p.suspended ? btn('p-ok', 'un', p.id, 'suOpen') : btn('p-warn', 'su', p.id, 'suDo')) + btn('p-bad', 'del', p.id, 'del');
           }
-          return row(p, acts, enrInfo(p));
+          return row(p, acts, (p.suspended ? pill('p-bad', 'suPill') : '') + enrInfo(p));
         }).join('') : `<div class="muted">${t('noUsers')}</div>`;
         showX();
       });
@@ -1349,6 +1355,13 @@
       else if (act === 'rjE') err = (await sb.from('enrollments').update({ status: 'rejected' }).eq('id', id)).error;
       else if (act === 'mkA') { if (!confirm(t('mkAConfirm'))) return; err = (await sb.from('profiles').update({ role: 'assistant', approved: true }).eq('id', id)).error; }
       else if (act === 'del') { if (!confirm(t('delConfirm'))) return; err = (await sb.rpc('admin_delete_user', { uid: id })).error; }
+      else if (act === 'pw') {
+        const x = byId[id]; const r6 = new Uint32Array(1); crypto.getRandomValues(r6);
+        const pw = prompt(x.full_name + '\n' + t('pePwAsk'), String(100000 + (r6[0] % 900000))); if (pw === null) return;
+        const r = await sb.rpc('staff_set_password', { uid: id, pw: pw.trim() }); if (r.error) { alert(rpcMsg(r.error)); return; }
+        prompt(t('pePwDone'), `${t('pePwLogin')}: ${r.data} · ${t('pw')}: ${pw.trim()}`); return;
+      }
+      else if (act === 'su' || act === 'un') { if (!confirm(t(act === 'su' ? 'suAsk' : 'suOpenAsk'))) return; const r = await sb.rpc('admin_suspend', { uid: id, stop: act === 'su' }); if (r.error) { alert(rpcMsg(r.error)); return; } }
       else if (act === 'fe') { facEdit = id; adminScreen(); return; }
       else if (act === 'fd') { if (!confirm(t('delFacConfirm'))) return; err = (await sb.from('faculty').delete().eq('id', id)).error; }
       if (err) { alert(err.message || t('err')); return; }
@@ -1570,6 +1583,7 @@
       if (r === 'signup') return signup();
       if (r === 'reset') return resetScreen();
       if (!me) { location.hash = '#/login'; return; }
+      if (me.suspended) { $app.innerHTML = top(t('suT'), me.full_name) + `<main><div class="card" style="text-align:center"><b>${t('suMsg')}</b></div><a href="#/logout" class="btn" style="display:flex;align-items:center;justify-content:center;text-decoration:none">${t('logout')}</a></main>`; return; }
       if (me.role === 'teacher' && !me.approved) return pendingScreen();
       if (r === 'admin') { if (me.role !== 'admin' && me.role !== 'assistant') { location.hash = '#/home'; return; } return await adminScreen(); }
       if (r === 'home' && (me.role === 'admin' || me.role === 'assistant')) { location.hash = '#/admin'; return; }
