@@ -1157,7 +1157,7 @@
 
 
   const rpcMsg = (e) => { const k = ['NOT_ALLOWED', 'NAME_NEEDED', 'PHONE_BAD', 'PHONE_TAKEN', 'PW_SHORT'].find((x) => (e.message || '').includes(x)); return k ? t({ NOT_ALLOWED: 'peNo', NAME_NEEDED: 'nameNeed', PHONE_BAD: 'phoneBad', PHONE_TAKEN: 'peTaken', PW_SHORT: 'pwShort' }[k]) : e.message || t('err'); };
-  let stEdit = false;
+  let stEdit = false, stNew = false;
   let adminTab = 'pending', adminQ = '', facEdit = null, stCls = null, stBatch = null, stOne = null;
   // the server returns at most 1000 rows per call, so read page by page
   async function fetchAll(mk) {
@@ -1165,6 +1165,50 @@
     for (let i = 0; ; i += 1000) { const r = await mk().range(i, i + 999); if (r.error) return r; data.push(...(r.data || [])); if (!r.data || r.data.length < 1000) return { data, error: null }; }
   }
   const CLASS_KEYS = ['5', '6', '7', '8', '9', '10', '11', '12', 'admission'];
+  // ---- New admission by the office ----
+  function admitForm(c, show, bName, lvl) {
+    const { batches } = c; let uid = null, madePw = '';
+    const lv0 = CLASS_KEYS.includes(stCls) ? stCls : '';
+    const picks = (k) => { const l = batches.filter((b) => b.status === 'active' && k && (b.class_level === k || !b.class_level || (k === '10' && b.class_level === 'ssc')));
+      return l.length ? l.map((b) => `<label style="display:flex;align-items:center;gap:10px;margin:8px 0;font-weight:600;color:var(--ink)"><input type="checkbox" class="adb" value="${b.id}" ${stBatch === b.id ? 'checked' : ''} style="width:20px;height:20px;flex:none">${esc((b.class_level === k ? '' : lvlName(lvl(b)) + ' · ') + bName(b))}${b.fee ? ` · ৳${num(b.fee)}` : ''}</label>`).join('') : `<div class="muted">${t(k ? 'noBatch' : 'classNeed')}</div>`; };
+    show(`<div class="bvcr"><a onclick="__st('new','')">‹ ${t('back')}</a></div><div class="card"><h3 style="margin-top:0">${t('adNew')}</h3>
+      <label style="margin-top:0">${t('adName')}</label><input id="adn">
+      <label>${t('classLbl')}</label><select id="adc"><option value="">—</option>${CLASS_KEYS.map((k) => `<option value="${k}" ${lv0 === k ? 'selected' : ''}>${clsName(k)}</option>`).join('')}</select>
+      <label>${t('stGuard')}</label><input id="adg" type="tel" inputmode="numeric" placeholder="${esc(t('phonePh'))}">
+      <label>${t('stOwn')}</label><input id="adp" type="tel" inputmode="numeric" placeholder="${esc(t('phonePh'))}"><div class="muted" style="font-size:13px;margin-top:4px">${t('adPhH')}</div>
+      <label>${t('schoolLbl')}</label><input id="ads">
+      <label>${t('adBatch')}</label><div id="adbs">${picks(lv0)}</div>
+      <div class="err" id="aderr"></div><button class="btn" id="adgo" style="margin-top:12px">${t('adGo')}</button></div>`);
+    const $ = (x) => document.getElementById(x);
+    $('adc').onchange = () => { $('adbs').innerHTML = picks($('adc').value); };
+    $('adgo').onclick = async () => {
+      const err = $('aderr'), btn = $('adgo'); err.textContent = '';
+      const nm = $('adn').value.trim(), cl = $('adc').value, ph = $('adp').value.replace(/\D/g, ''), gp = $('adg').value.replace(/\D/g, ''), ok = /^01\d{9}$/;
+      if (!nm) { err.textContent = t('nameNeed'); return; }
+      if (!cl) { err.textContent = t('classNeed'); return; }
+      if (!ok.test(gp)) { err.textContent = t('guardianBad'); return; }
+      if (ph && !ok.test(ph)) { err.textContent = t('phoneBad'); return; }
+      btn.disabled = true;
+      if (!uid) {
+        const r = new Uint32Array(3); crypto.getRandomValues(r); madePw = String(100000 + (r[0] % 900000));
+        // a separate client, so the admin stays logged in
+        const sb2 = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'amb_admit' } });
+        const { data, error } = await sb2.auth.signUp({ email: `${ph || 'tmp-' + r[1].toString(36) + r[2].toString(36)}@${cfg.EMAIL_DOMAIN}`, password: madePw, options: { data: { full_name: nm, phone: ph || null, lang, role: 'student', subject: '', class_level: cl, school: $('ads').value.trim(), guardian_phone: gp } } });
+        if (error || !data.user) { btn.disabled = false; err.textContent = error && /registered|exists/i.test(error.message) ? t('adExists') : (error && error.message) || t('err'); return; }
+        uid = data.user.id;
+      }
+      const { data: login, error: e2 } = await sb.rpc('staff_admit', { uid, batch_ids: [...document.querySelectorAll('.adb:checked')].map((x) => x.value) });
+      if (e2) { btn.disabled = false; err.textContent = t('adHalf') + ' ' + rpcMsg(e2); return; }
+      const msg = `${t('adMsg1')}\n${nm} · ${clsName(cl)}\n\n${t('adMsg2')}: ${location.origin}\n${t('pePwLogin')}: ${String(login).toUpperCase()}\n${t('pw')}: ${madePw}\n\n${t('adMsg3')}`;
+      show(`<div class="card"><h3 style="margin-top:0">✓ ${t('adDone')}</h3><div style="white-space:pre-line;background:var(--soft);border-radius:14px;padding:14px">${esc(msg)}</div><div class="muted" style="font-size:13px;margin-top:8px">${t('adOnce')}</div>
+        <button class="btn" id="adcp" style="margin-top:12px">${t('adCopy')}</button>
+        <a class="btn" style="display:flex;align-items:center;justify-content:center;text-decoration:none;margin-top:8px;background:var(--ok)" target="_blank" rel="noopener" href="https://wa.me/88${gp}?text=${encodeURIComponent(msg)}">${t('adWa')}</a>
+        <div style="display:flex;gap:8px;margin-top:14px"><button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit;padding:10px 14px" onclick="__st('new','1')">＋ ${t('adMore')}</button><button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit;padding:10px 14px" onclick="__st('new','')">${t('adList')}</button></div></div>`);
+      window.scrollTo(0, 0);
+      $('adcp').onclick = async () => { try { await navigator.clipboard.writeText(msg); $('adcp').textContent = '✓ ' + t('adCopied'); } catch (x) { prompt(t('adCopy'), msg); } };
+    };
+  }
+
   // ---- Students: class -> batch -> student ----
   function studentsTab(c) {
     const { head, bar, isAdmin, people, byId, batches, slots, bm, enrolls, searchBox, wireSearch, showX } = c;
@@ -1185,7 +1229,8 @@
       else if (act === 'b') { stBatch = v || null; }
       else if (act === 'ed') { stEdit = !!v; return studentsTab(c); }
       else if (act === 'save') { const g = (x) => document.getElementById(x).value; const r = await sb.rpc('staff_update_person', { uid: stOne, p_name: g('pen'), p_phone: g('pep'), p_guardian: g('peg'), p_school: g('pes') }); if (r.error) { document.getElementById('peerr').textContent = rpcMsg(r.error); return; } stEdit = false; }
-      else if (act === 'one') { stEdit = false; stOne = v || null; window.scrollTo(0, 0); }
+      else if (act === 'new') { stNew = !!v; window.scrollTo(0, 0); return v ? studentsTab(c) : adminScreen(); }
+      else if (act === 'one') { stNew = false; stEdit = false; stOne = v || null; window.scrollTo(0, 0); }
       else if (act === 'add') { const bid = el.value; if (!bid) return; el.disabled = true;
         const old = enrolls.find((x) => x.student_id === stOne && x.batch_id === bid);
         e = old ? (await sb.from('enrollments').update({ status: 'approved' }).eq('id', old.id)).error : (await sb.from('enrollments').insert({ student_id: stOne, batch_id: bid, status: 'approved' })).error; }
@@ -1194,6 +1239,7 @@
       if (e) alert(e.message || t('err'));
       return ['cls', 'b', 'one'].includes(act) ? studentsTab(c) : adminScreen();
     };
+    if (stNew) return admitForm(c, show, bName, lvl);
     const p = stOne && studs.find((x) => x.id === stOne);
     if (p) {
       const tel = (lbl, n) => `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;align-items:center"><div class="sp"><div class="muted" style="font-size:13px">${lbl}</div><b>${n ? esc(n) : '—'}</b></div>${n ? `<a class="pill p-ok" style="text-decoration:none;padding:9px 16px" href="tel:${esc(n)}">${t('stCall')}</a>` : ''}</div>`;
@@ -1228,7 +1274,7 @@
       const l = stBatch ? studs.filter((x) => has(x, (z) => z.id === stBatch)) : of(stCls);
       return `<div class="bvcr"><a onclick="__st('cls','')">${t('studentsTab')}</a> › <b>${kName(stCls)}</b></div>${bs.length ? `<div class="dayst">${chip('', t('pgAll') + ' · ' + num(of(stCls).length))}${bs.map((b) => chip(b.id, esc(bName(b)) + ' · ' + num(nIn(b)))).join('')}</div>` : ''}${listHtml(l)}`;
     };
-    show(`${searchBox}<div id="alist"></div>`);
+    show(`<button class="btn" style="margin-bottom:12px" onclick="__st('new','1')">＋ ${t('adNew')}</button>${searchBox}<div id="alist"></div>`);
     wireSearch(() => { const q = adminQ.trim().toLowerCase();
       const hit = q ? studs.filter((x) => ['full_name', 'student_code', 'phone', 'guardian_phone'].some((f) => String(x[f] || '').toLowerCase().includes(q))) : null;
       document.getElementById('alist').innerHTML = hit ? listHtml(hit.slice(0, 60)) : browse(); showX(); });
@@ -1347,7 +1393,7 @@
         showX();
       });
     }
-    window.__admTab = (k) => { adminTab = k; adminQ = ''; facEdit = null; batchEdit = null; slotEdit = null; bvOne = null; bvRt = false; chClass = null; chSubj = null; stCls = null; stBatch = null; stOne = null; dayOff = 0; gridCls = ''; gridTeacher = ''; adminScreen(); };
+    window.__admTab = (k) => { adminTab = k; adminQ = ''; facEdit = null; batchEdit = null; slotEdit = null; bvOne = null; bvRt = false; chClass = null; chSubj = null; stCls = null; stBatch = null; stOne = null; stNew = false; dayOff = 0; gridCls = ''; gridTeacher = ''; adminScreen(); };
     window.__adm = async (act, id) => {
       let err = null;
       if (act === 'apT') err = (await sb.from('profiles').update({ approved: true }).eq('id', id)).error;
