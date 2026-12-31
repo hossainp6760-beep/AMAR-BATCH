@@ -363,9 +363,14 @@
     const val = (k) => (cur ? esc(cur[k] == null ? '' : cur[k]) : (k === 'subject' && bvSub && !cur ? esc(bvSub) : ''));
     const subOpts = (cl) => [...new Set(csub.filter((x) => !cl || x.class_level === cl).map((x) => x.subject))].map((x) => `<option value="${esc(x)}">`).join('');
     window.__bcCh = (v) => { const d = document.getElementById('subjList2'); if (d) d.innerHTML = subOpts(v); };
+    const gHtml = () => `<div class="bg card" style="padding:10px;margin:6px 0"><div class="dchips">${DAY_ORDER.map((d) => `<button type="button" class="dchip" data-d="${d}" onclick="this.classList.toggle('on')">${dayName(d)}</button>`).join('')}</div><div style="display:flex;gap:8px;margin-top:8px"><input type="time" class="bgt" value="20:00" style="flex:1"><input type="number" inputmode="numeric" class="bgd" value="60" style="width:90px" placeholder="${esc(t('durLbl'))}"></div></div>`;
+    window.__bgAdd = () => { const g = document.getElementById('bgrp'); if (g) g.insertAdjacentHTML('beforeend', gHtml()); };
+    const schedBlock = batchEdit ? (!cur ? `<label>${t('bgSched')}</label><div id="bgrp">${gHtml()}</div><button type="button" class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit;margin-top:4px" onclick="__bgAdd()">＋ ${t('bgMore')}</button>`
+      : `<label>${t('bgSched')}</label>${schedLines(cur).map((l) => `<div style="font-weight:700">🕒 ${esc(l)}</div>`).join('')}<button type="button" class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit;margin-top:6px" onclick="__o('rtB','${cur.id}')">${t('bgEditSched')}</button>`) : '';
     const form = batchEdit ? `<div class="card"><h3 style="margin-top:0">${cur ? t('fEdit') : t('newBatch')}</h3>
       <label style="margin-top:0">${t('facSubject')}</label><input id="bs" list="subjList2" value="${val('subject')}"><datalist id="subjList2">${subOpts(cur ? cur.class_level : pre)}</datalist>
       <label>${t('classLbl')}</label><select id="bc" onchange="__bcCh(this.value)"><option value="">—</option>${ADM_KEYS.map((k) => `<option value="${k}" ${(cur ? cur.class_level === k : pre === k) ? 'selected' : ''}>${clsName(k)}</option>`).join('')}</select>
+      ${schedBlock}
       <label>${t('feeLbl')}</label><input id="bf" type="number" inputmode="numeric" value="${val('fee')}">
       <label>${t('startDate')}</label><input id="bd" type="date" value="${val('start_date')}">
       <label>${t('capLbl')}</label><input id="bcap" type="number" inputmode="numeric" value="${val('capacity')}">
@@ -394,8 +399,14 @@
         start_date: g('bd') || null, capacity: g('bcap') ? +g('bcap') : null, staff_ids: [...document.querySelectorAll('.bst:checked')].map((x) => x.value) };
       const minor = { description: g('bdesc') || null, meet_url: g('bmeet') || null, is_open: document.getElementById('bopen').checked };
       if (!sens.name || !sens.subject || !sens.class_level) { err.textContent = t('batchNeed'); return; }
+      const grps = !cur ? [...document.querySelectorAll('.bg')].map((gx) => ({ days: [...gx.querySelectorAll('.dchip.on')].map((x) => +x.dataset.d), time: gx.querySelector('.bgt').value, dur: +gx.querySelector('.bgd').value || 60 })).filter((x) => x.days.length && x.time) : [];
+      if (!cur && !grps.length) { err.textContent = t('bgNeed'); return; }
       bsave.disabled = true; let e1;
-      if (!cur) e1 = (await sb.from('batches').insert({ ...sens, ...minor, status: isAdmin ? 'active' : 'pending' })).error;
+      if (!cur) {
+        const r = await sb.from('batches').insert({ ...sens, ...minor, status: isAdmin ? 'active' : 'pending' }).select('id').single(); e1 = r.error;
+        if (!e1 && r.data) { const rows = []; grps.forEach((x) => x.days.forEach((d) => rows.push({ batch_id: r.data.id, day: d, start_time: x.time, duration_min: x.dur, approved: isAdmin })));
+          e1 = (await sb.from('batch_slots').insert(rows)).error; if (!e1 && isAdmin) await regen(null); }
+      }
       else if (isAdmin || cur.status !== 'active') e1 = (await sb.from('batches').update({ ...sens, ...minor }).eq('id', cur.id)).error;
       else {
         const diff = {}; Object.keys(sens).forEach((k) => { if (JSON.stringify(sens[k]) !== JSON.stringify(cur[k] == null ? (k === 'staff_ids' ? [] : null) : cur[k])) diff[k] = sens[k]; });
@@ -573,6 +584,7 @@
     if (act === 'gc') { gridCls = id; return reload(); }
     if (act === 'gt') { gridTeacher = id; return reload(); }
     if (act === 'bEdit') { batchEdit = id; return reload(); }
+    if (act === 'rtB') { adminTab = 'routine'; routineView = 'batch'; routineBatch = id; batchEdit = null; return reload(); }
     if (act === 'sEdit') { slotEdit = id; return reload(); }
     if (act === 'bAp') err = (await sb.from('batches').update({ status: 'active', admin_note: null }).eq('id', id)).error;
     else if (act === 'bRt') { const n = prompt(t('noteAsk')); if (n === null) return; err = (await sb.from('batches').update({ status: 'returned', admin_note: n || null }).eq('id', id)).error; }

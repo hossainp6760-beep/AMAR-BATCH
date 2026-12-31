@@ -88,3 +88,7 @@ nav a b{filter:grayscale(1)}nav a.on b{filter:none}
 .bvq{margin:0 0 10px;width:100%;box-sizing:border-box}
 .bvcr{margin:4px 0 10px;font-size:14px;color:var(--muted)}
 .bvcr a{color:var(--ink);font-weight:700;cursor:pointer}
+
+.dchips{display:flex;flex-wrap:wrap;gap:6px}
+.dchip{border:1px solid #D5DBE8;background:#fff;color:#111;border-radius:999px;padding:8px 13px;font:700 14px inherit;font-family:inherit;cursor:pointer}
+.dchip.on{background:#111;color:#fff;border-color:#111}
