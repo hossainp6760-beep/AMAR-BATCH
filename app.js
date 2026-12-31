@@ -364,8 +364,7 @@
     const subOpts = (cl) => [...new Set(csub.filter((x) => !cl || x.class_level === cl).map((x) => x.subject))].map((x) => `<option value="${esc(x)}">`).join('');
     window.__bcCh = (v) => { const d = document.getElementById('subjList2'); if (d) d.innerHTML = subOpts(v); };
     const form = batchEdit ? `<div class="card"><h3 style="margin-top:0">${cur ? t('fEdit') : t('newBatch')}</h3>
-      <label style="margin-top:0">${t('batchName')}</label><input id="bn" value="${val('name')}">
-      <label>${t('facSubject')}</label><input id="bs" list="subjList2" value="${val('subject')}"><datalist id="subjList2">${subOpts(cur ? cur.class_level : pre)}</datalist>
+      <label style="margin-top:0">${t('facSubject')}</label><input id="bs" list="subjList2" value="${val('subject')}"><datalist id="subjList2">${subOpts(cur ? cur.class_level : pre)}</datalist>
       <label>${t('classLbl')}</label><select id="bc" onchange="__bcCh(this.value)"><option value="">—</option>${ADM_KEYS.map((k) => `<option value="${k}" ${(cur ? cur.class_level === k : pre === k) ? 'selected' : ''}>${clsName(k)}</option>`).join('')}</select>
       <label>${t('feeLbl')}</label><input id="bf" type="number" inputmode="numeric" value="${val('fee')}">
       <label>${t('startDate')}</label><input id="bd" type="date" value="${val('start_date')}">
@@ -391,7 +390,7 @@
     if (bsave) bsave.onclick = async () => {
       const err = document.getElementById('berr'); err.textContent = '';
       const g = (id) => document.getElementById(id).value.trim();
-      const sens = { name: g('bn'), subject: g('bs') || null, class_level: g('bc') || null, fee: g('bf') ? +g('bf') : null,
+      const sens = { name: (g('bs') && g('bc')) ? g('bs') + ' · ' + clsName(g('bc')) : '', subject: g('bs') || null, class_level: g('bc') || null, fee: g('bf') ? +g('bf') : null,
         start_date: g('bd') || null, capacity: g('bcap') ? +g('bcap') : null, staff_ids: [...document.querySelectorAll('.bst:checked')].map((x) => x.value) };
       const minor = { description: g('bdesc') || null, meet_url: g('bmeet') || null, is_open: document.getElementById('bopen').checked };
       if (!sens.name || !sens.subject || !sens.class_level) { err.textContent = t('batchNeed'); return; }
