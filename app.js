@@ -26,7 +26,7 @@
   const toggle = (light) => `<div class="tog${light ? ' light' : ''}"><button class="${lang === 'bn' ? 'on' : ''}" onclick="__setLang('bn')">বাংলা</button><button class="${lang === 'en' ? 'on' : ''}" onclick="__setLang('en')">English</button></div>`;
   const BOOK = (w) => `<svg width="${w}" height="${w * 0.78}" viewBox="0 0 72 56" aria-label="logo"><path d="M36 12C30 7 18 5 6 8V46C18 43 30 45 36 50Z" fill="#fff"/><path d="M36 12C42 7 54 5 66 8V46C54 43 42 45 36 50Z" fill="#CFE0FF"/><path d="M13 18c6-1 11 0 16 2M13 26c6-1 11 0 16 2M13 34c6-1 11 0 16 2M59 18c-6-1-11 0-16 2M59 26c-6-1-11 0-16 2M59 34c-6-1-11 0-16 2" fill="none" stroke="#2B6FE0" stroke-width="2.2" stroke-linecap="round"/></svg>`;
 
-  const tabs = (on) => `<nav>${(me && (me.role === 'admin' || me.role === 'assistant') ? [['admin', '⚙', 'adminT']] : me && me.role === 'teacher' ? [['mine', '▶', 'mineT']] : [['home', '⌂', 'home'], ['classes', '▶', 'classes'], ['hw', '✎', 'hw'], ['batches', '☰', 'batches']]).map(([r, i, k]) => `<a href="#/${r}" class="${on === r ? 'on' : ''}"><b>${i}</b>${t(k)}</a>`).join('')}<a href="#/logout"><b>⎋</b>${t('logout')}</a></nav>`;
+  const tabs = (on) => `<nav>${(me && (me.role === 'admin' || me.role === 'assistant') ? [['admin', '⚙', 'adminT'], ['hws', '✎', 'hsT']] : me && me.role === 'teacher' ? [['mine', '▶', 'mineT'], ['hws', '✎', 'hsT']] : [['home', '⌂', 'home'], ['classes', '▶', 'classes'], ['hw', '✎', 'hw'], ['batches', '☰', 'batches']]).map(([r, i, k]) => `<a href="#/${r}" class="${on === r ? 'on' : ''}"><b>${i}</b>${t(k)}</a>`).join('')}<a href="#/logout"><b>⎋</b>${t('logout')}</a></nav>`;
   const top = (title, sub, back, av) => `<div class="top"><div class="row">${back ? `<a href="#/${back}" style="color:#C9D3F0;text-decoration:none;font-weight:600">‹ ${t('back')}</a>` : ''}<div class="sp"></div>${toggle()}</div>${av ? `<div class="row" style="gap:12px;align-items:center">${av}<div>` : ''}<h1>${esc(title)}</h1>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}${av ? '</div></div>' : ''}</div>`;
   const avatar = (p, size, edit) => {
     const s = size || 48; const ini = esc(((p && p.full_name) || '?').trim().charAt(0).toUpperCase());
@@ -192,7 +192,7 @@
     if (!h || !s || s.status !== 'published') { $app.innerHTML = top(t('hw'), '', 'hw') + `<main><div class="card">${t('noResult')}</div></main>${tabs('hw')}`; return; }
     const fb = Array.isArray(s.feedback) ? s.feedback : [];
     $app.innerHTML = top(h.title, '', 'hw') + `<main>
-      <div class="card" style="text-align:center"><div class="muted">${t('marks')}</div><div style="font-size:44px;font-weight:700;color:var(--navy)">${num(s.marks)} <span style="font-size:20px;color:var(--muted)">/ ${num(h.max_marks)}</span></div></div>
+      ${s.marks == null && s.completion != null ? `<div class="card" style="text-align:center"><div class="muted">${t('hsDone')}</div><div style="font-size:44px;font-weight:700;color:var(--navy)">${num(String(s.completion))}%</div><div style="height:12px;border-radius:99px;background:#E3E8F3;margin-top:10px;overflow:hidden"><div style="height:100%;width:${s.completion}%;background:${s.completion >= 80 ? '#0F7B55' : s.completion >= 50 ? '#E8A100' : '#E5484D'}"></div></div></div>` : `<div class="card" style="text-align:center"><div class="muted">${t('marks')}</div><div style="font-size:44px;font-weight:700;color:var(--navy)">${num(s.marks)} <span style="font-size:20px;color:var(--muted)">/ ${num(h.max_marks)}</span></div></div>`}
       ${fb.length ? `<div class="card"><h3>${t('whyCut')}</h3>${fb.map((r) => `<div class="row" style="margin:8px 0"><div class="sp"><b>${esc(r.part)}</b> <span class="muted">${esc(r.reason || '')}</span></div><b>${num(r.got)}/${num(r.max)}</b></div>`).join('')}</div>` : ''}
       <div class="muted">${s.ai_checked ? '✦ ' + t('aiNote') + '<br>' : ''}${t('imgDel')}</div></main>${tabs('hw')}`;
   }
@@ -604,6 +604,85 @@
     draw();
   }
 
+  // ================= Staff: homework (create + review) =================
+  let hsView = '';
+  async function hwStaffScreen() {
+    if (!me || !['teacher', 'admin', 'assistant'].includes(me.role)) { location.hash = '#/home'; return; }
+    $app.innerHTML = top(t('hsT'), '') + `<main>${t('loading')}</main>${tabs('hws')}`;
+    if (hsView === 'new') return hsNew();
+    if (hsView) return hsDetail(hsView);
+    const [hw, bt, en, sm] = await Promise.all([sb.from('homeworks').select('*').order('created_at', { ascending: false }).limit(40), sb.from('batches').select('id,name,subject,class_level'), sb.from('enrollments').select('batch_id').eq('status', 'approved'), sb.from('submissions').select('homework_id,status,completion')]);
+    const bm2 = Object.fromEntries((bt.data || []).map((b) => [b.id, b]));
+    const total = {}; (en.data || []).forEach((e) => { total[e.batch_id] = (total[e.batch_id] || 0) + 1; });
+    const got = {}, chk = {}; (sm.data || []).forEach((s) => { got[s.homework_id] = (got[s.homework_id] || 0) + 1; if (s.completion != null || s.status === 'published') chk[s.homework_id] = (chk[s.homework_id] || 0) + 1; });
+    const list = (hw.data || []).map((h) => `<div class="card" onclick="__hs('open','${h.id}')" style="cursor:pointer"><div class="row"><div class="sp"><b>${esc(h.title)}</b><div class="muted">${esc(bm2[h.batch_id] ? bm2[h.batch_id].name : '')} · ${fmt(h.due_at)}</div></div><span class="pill ${h.kind === 'exam' ? 'p-warn' : 'p-blue'}">${t(h.kind === 'exam' ? 'hsExam' : 'hsHw')}</span></div>
+      <div class="muted" style="margin-top:6px">${t('hsSub')}: <b style="color:var(--ink)">${num(String(got[h.id] || 0))}/${num(String(total[h.batch_id] || 0))}</b> · ${t('hsChecked')}: <b style="color:var(--ink)">${num(String(chk[h.id] || 0))}</b></div></div>`).join('');
+    $app.innerHTML = top(t('hsT'), '') + `<main><button class="btn" style="margin-bottom:12px" onclick="__hs('new')">+ ${t('hsNew')}</button>${list || `<div class="muted">${t('hsNone')}</div>`}</main>${tabs('hws')}`;
+  }
+  async function hsNew() {
+    const [bt, ch] = await Promise.all([sb.from('batches').select('*').eq('status', 'active').order('name'), sb.from('chapters').select('*').order('position')]);
+    let batches = bt.data || [];
+    if (me.role === 'teacher') { const mine = batches.filter((b) => (b.staff_ids || []).includes(me.id)); if (mine.length) batches = mine; }
+    const chaps = ch.data || [];
+    const copts = (bid) => { const b = batches.find((x) => x.id === bid); const l = chaps.filter((c) => b && c.class_level === b.class_level && c.subject === b.subject); return `<option value="">${t('lvNoChap')}</option>${l.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}`; };
+    $app.innerHTML = top(t('hsNew'), '', 'hws') + `<main><div class="card">
+      <label>${t('hsBatch')}</label><select id="hsb" onchange="__hs('bchg')">${batches.map((b) => `<option value="${b.id}">${esc(b.name)}${b.class_level ? ' · ' + clsName(b.class_level) : ''}</option>`).join('')}</select>
+      <label>${t('hsKind')}</label><select id="hsk"><option value="hw">${t('hsHw')}</option><option value="exam">${t('hsExam')}</option></select>
+      <label>${t('hsTitle')}</label><input id="hst">
+      <label>${t('lvChap')}</label><select id="hsc">${batches[0] ? copts(batches[0].id) : ''}</select>
+      <label>${t('hsDue')}</label><input id="hsd" type="datetime-local">
+      <label>${t('hsMax')}</label><input id="hsm" type="number" inputmode="numeric" value="10">
+      <label>${t('hsLink')}</label><input id="hsl" type="url">
+      <button class="btn" style="margin-top:14px" onclick="__hs('save')">${t('hsSave')}</button></div></main>${tabs('hws')}`;
+    window.__hsData = { batches, copts };
+  }
+  async function hsDetail(id) {
+    const { data: h } = await sb.from('homeworks').select('*').eq('id', id).maybeSingle();
+    if (!h) { hsView = ''; return hwStaffScreen(); }
+    const [bq, eq, sq] = await Promise.all([sb.from('batches').select('name').eq('id', h.batch_id).maybeSingle(), sb.from('enrollments').select('student_id').eq('batch_id', h.batch_id).eq('status', 'approved'), sb.from('submissions').select('*').eq('homework_id', id)]);
+    const sids = (eq.data || []).map((e) => e.student_id);
+    const { data: pr } = sids.length ? await sb.from('profiles').select('id,full_name,student_code,photo_url').in('id', sids) : { data: [] };
+    const studs = (pr || []).slice().sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '', 'bn'));
+    let subs = Object.fromEntries((sq.data || []).map((s) => [s.student_id, s]));
+    const late = new Date(h.due_at) < new Date();
+    let rev = null, urls = [];
+    const draw = () => {
+      const rows = studs.map((s) => { const x = subs[s.id]; const pc = x && x.completion != null ? x.completion : null;
+        const st = !x ? (late ? pill('p-bad', 'hsNotSub') : pill('p-warn', 'hsNotSub')) : pc != null ? `<span class="pill p-ok">${num(String(pc))}%</span>` : pill('p-blue', 'hsSubmitted');
+        return `<div class="card row" ${x ? `onclick="__hs('rev','${s.id}')" style="cursor:pointer"` : ''}>${avatar(s, 40)}<div class="sp" style="margin-left:10px"><b>${esc(s.full_name)}</b><div class="muted">${esc(s.student_code || '')}</div></div>${st}</div>`; }).join('');
+      const sel = rev ? studs.find((s) => s.id === rev) : null;
+      const panel = sel ? `<div style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:40;overflow-y:auto"><div style="background:#fff;margin:24px 12px;border-radius:18px;padding:14px">
+        <div class="row"><b class="sp">${esc(sel.full_name)}</b><button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit" onclick="__hs('close')">✕</button></div>
+        ${urls.length ? urls.map((u) => `<img src="${esc(u)}" style="width:100%;border-radius:12px;margin-top:10px;display:block">`).join('') : `<div class="muted" style="margin:10px 0">${t('loading')}</div>`}
+        <div class="muted" style="margin:14px 0 6px;font-weight:700">${t('hsDone')}</div>
+        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">${[100, 80, 50, 0].map((v) => `<button class="btn" style="height:46px;font-size:15px;${v === 0 ? 'background:#B42318' : v === 100 ? 'background:#0F7B55' : v === 80 ? 'background:#1F5FD6' : 'background:#B45309'}" onclick="__hs('comp','${sel.id}',${v})">${num(String(v))}%</button>`).join('')}</div></div></div>` : '';
+      $app.innerHTML = top(h.title, `${esc(bq.data ? bq.data.name : '')} · ${fmt(h.due_at)}`, 'hws') + `<main>${h.question_url ? `<a class="pill p-blue" style="text-decoration:none;display:inline-block;margin-bottom:10px" href="${esc(h.question_url)}" target="_blank" rel="noopener">${t('hsLink')}</a>` : ''}${rows || `<div class="muted">${t('lvNoStud')}</div>`}<button class="btn ghost" style="margin-top:14px;color:#B42318" onclick="__hs('del','${id}')">${t('hsDelConfirm')}</button></main>${tabs('hws')}${panel}`;
+    };
+    window.__hsDetail = {
+      rev: async (sid) => { rev = sid; urls = []; draw(); const x = subs[sid]; const paths = (x && x.pages) || []; if (paths.length) { const r = await sb.storage.from('scripts').createSignedUrls(paths, 900); urls = ((r && r.data) || []).map((o) => o.signedUrl).filter(Boolean); } if (rev === sid) draw(); },
+      close: () => { rev = null; urls = []; draw(); },
+      comp: async (sid, v) => { const { error } = await sb.from('submissions').update({ completion: v, status: 'published', checked_at: new Date().toISOString(), checked_by: me.id }).eq('homework_id', id).eq('student_id', sid); if (error) { alert(error.message || t('err')); return; } subs[sid] = { ...subs[sid], completion: v, status: 'published' }; rev = null; draw(); },
+    };
+    draw();
+  }
+  window.__hs = async (act, a, b) => {
+    if (act === 'new') { hsView = 'new'; return hwStaffScreen(); }
+    if (act === 'open') { hsView = a; return hwStaffScreen(); }
+    if (act === 'bchg') { const d = window.__hsData; document.getElementById('hsc').innerHTML = d.copts(document.getElementById('hsb').value); return; }
+    if (act === 'rev' || act === 'close' || act === 'comp') return window.__hsDetail[act](a, b);
+    if (act === 'del') { if (!confirm(t('hsDelConfirm'))) return; const { error } = await sb.from('homeworks').delete().eq('id', a); if (error) { alert(error.message || t('err')); return; } hsView = ''; return hwStaffScreen(); }
+    if (act === 'save') {
+      const g = (i) => document.getElementById(i).value;
+      const bid = g('hsb'), title = g('hst').trim(), due = g('hsd');
+      if (!bid || !title || !due) { alert(t('hsNeed')); return; }
+      const bb = window.__hsData.batches.find((x) => x.id === bid);
+      const row = { batch_id: bid, title, subject: bb ? bb.subject : null, due_at: new Date(due).toISOString(), max_marks: Number(g('hsm')) || 10, question_url: g('hsl').trim() || null, kind: g('hsk'), chapter_id: g('hsc') || null };
+      const { error } = await sb.from('homeworks').insert(row);
+      if (error) { alert(error.message || t('err')); return; }
+      hsView = ''; return hwStaffScreen();
+    }
+  };
+
   // ================= Student: faculty page =================
   let facClass = '';
   async function facultyScreen() {
@@ -804,6 +883,7 @@
       if (r === 'home' && (me.role === 'admin' || me.role === 'assistant')) { location.hash = '#/admin'; return; }
       if (r === 'home' && me.role === 'teacher') { location.hash = '#/mine'; return; }
       if (r === 'mine') return await mineScreen();
+      if (r === 'hws') { hsView = ''; return await hwStaffScreen(); }
       if (r === 'live') return await liveScreen(id);
       if (r === 'faculty') return await facultyScreen();
       if (r === 'home') return await home();
