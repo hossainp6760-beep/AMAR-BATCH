@@ -122,11 +122,11 @@
     const rowsHtml = await homeRows();
     const pend = (hw.data || []).filter((h) => !sm[h.id] && new Date(h.due_at) > new Date()).slice(0, 3);
     $app.innerHTML = top(`${t('hello')}, ${me.full_name}`, me.role === 'teacher' ? (me.subject || '') : [me.student_code, me.class_level ? (me.class_level === 'admission' ? t('admissionOpt') : t('classWord') + ' ' + num(me.class_level)) : ''].filter(Boolean).join(' · '), null, avatar(me, 52, true)) + `<main>
-      ${hasBatch ? '' : `<a href="#/findbatch" class="card" style="text-decoration:none;color:inherit;background:var(--soft);border-color:#C9D8F6"><b style="color:var(--blue)">${t('joinPrompt')} ›</b></a>`}
-      <a href="#/progress" class="card" style="text-decoration:none;color:inherit"><b>${t('pgT')} ›</b><div class="muted">${t('pgSub')}</div></a>
+      ${hasBatch ? '' : `<a href="#/findbatch" class="card" style="text-decoration:none;color:inherit;background:var(--soft);border-color:#D9D9DD"><b style="color:var(--blue)">${t('joinPrompt')} ›</b></a>`}
       ${me.fee_due ? `<div class="card" style="background:#FDF0DC;border-color:#F3D9A8"><b style="color:#7A3A06">${t('feeDue')}</b></div>` : ''}
       ${(ex.data || []).length ? `<a href="#/batches" class="card" style="display:block;text-decoration:none;color:inherit;background:#FDF0DC;border-color:#F3D9A8;margin-bottom:10px"><b style="color:#7A3A06">${t('newExtra')} ›</b>${ex.data.slice(0, 2).map((c) => `<div class="muted">${esc(c.title)} · ${dayT(c.starts_at)} ${hm(c.starts_at)}</div>`).join('')}</a>` : ''}
-      <div class="card"><h3>${t('liveNow')}</h3>${(cl.data || []).length ? cl.data.map((c) => clRow(c, false)).join('') : `<div class="muted">${t('noClass')}</div>${(nx.data || [])[0] ? `<div style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px"><div class="muted" style="font-weight:700">${t('nextClass')}</div>${clRow(nx.data[0], true)}</div>` : ''}`}</div>
+      ${heroHtml(cl.data || [], (nx.data || [])[0])}
+      <div class="quick"><a href="#/hw" class="card"><div class="qn">${num(pend.length)}</div><div class="muted">${t('pendHw')}</div></a><a href="#/progress" class="card"><div class="qn">📈</div><div class="muted">${t('pgT')}</div></a></div>
       <div class="card"><h3>${t('due')}</h3>${pend.length ? pend.map((h) => `<a href="#/submit/${h.id}" style="text-decoration:none;color:inherit;display:flex;justify-content:space-between;margin:8px 0"><div><b>${esc(h.title)}</b><div class="muted">${esc(h.subject || '')} · ${fmt(h.due_at)}</div></div><span class="pill p-warn">${t('pending')}</span></a>`).join('') : `<div class="muted">${t('noHw')}</div>`}</div>${rowsHtml}</main>${tabs('home')}`;
     autoScroll(['hmB', 'hmF']);
     const avin = document.getElementById('avin');
@@ -951,7 +951,7 @@
     const cls = (up.data || []).filter((c) => classEnd(c).getTime() > Date.now() || c.status === 'cancelled');
     const live = cls.filter((c) => c.status !== 'cancelled');
     const next = live[0], after = live[1];
-    const nextCard = next ? `<div class="card" style="border-color:#BFD3F7;background:var(--soft)"><div class="muted" style="font-weight:700">${t('nextClass')}${clTag(next)}</div><div class="row" style="margin-top:8px"><div class="sp"><b style="font-size:17px">${esc(next.title)}</b><div class="muted">${dayT(next.starts_at)} · ${hm(next.starts_at)}</div></div>${joinBtn(next)}</div>${after ? `<div class="muted" style="margin-top:10px;border-top:1px solid #C9D8F6;padding-top:8px">${t('afterThat')}: ${dayT(after.starts_at)} · ${hm(after.starts_at)}${clTag(after)}</div>` : ''}</div>` : `<div class="card muted">${t('noNextClass')}</div>`;
+    const nextCard = next ? `<div class="card" style="border-color:#D9D9DD;background:var(--soft)"><div class="muted" style="font-weight:700">${t('nextClass')}${clTag(next)}</div><div class="row" style="margin-top:8px"><div class="sp"><b style="font-size:17px">${esc(next.title)}</b><div class="muted">${dayT(next.starts_at)} · ${hm(next.starts_at)}</div></div>${joinBtn(next)}</div>${after ? `<div class="muted" style="margin-top:10px;border-top:1px solid #D9D9DD;padding-top:8px">${t('afterThat')}: ${dayT(after.starts_at)} · ${hm(after.starts_at)}${clTag(after)}</div>` : ''}</div>` : `<div class="card muted">${t('noNextClass')}</div>`;
     const canc = cls.filter((c) => c.status === 'cancelled');
     $app.innerHTML = top(b.subject || b.name, [b.name, b.class_level ? clsName(b.class_level) : ''].filter(Boolean).join(' · '), 'batches') + `<main>
       ${nextCard}
@@ -1013,6 +1013,13 @@
   const facFor = (all, cls) => all.filter((f) => !cls || cls === 'common' || (f.classes || []).includes(cls));
   const bCardLite = (x, sched, em, w) => { const e = em && em[x.id]; const sl = schedDays(sched[x.id]); return `<div class="card" onclick="location.hash='#/binfo/${x.id}'" style="${w ? `flex:none;width:${w}px` : 'margin-bottom:10px'};cursor:pointer"><div class="row"><div class="sp"><b style="font-size:16px">${esc(x.subject || x.name)}</b><div class="muted">${esc(x.name)} · ${x.class_level ? clsName(x.class_level) : t('forAll')}</div></div>${e ? (e.status === 'approved' ? pill('p-ok', 'enrolled') : e.status === 'pending' ? pill('p-warn', 'pendingApproval') : pill('p-bad', 'rejected')) : '<span class="muted">›</span>'}</div>${sl ? `<div class="muted" style="margin-top:6px">${esc(sl)}</div>` : ''}${x.fee ? `<div class="muted">${t('monthly')}: <b style="color:var(--ink)">৳ ${num(x.fee)}</b></div>` : ''}</div>`; };
 
+  const heroHtml = (today, next) => {
+    const live = today.filter((c) => c.status !== 'cancelled' && classEnd(c).getTime() > Date.now());
+    const main = live[0] || null; const rest = today.filter((c) => c !== main);
+    if (main) return `<div class="hero"><div class="k">${t('liveNow')}${clTag(main)}</div><div class="tt">${esc(main.title)}</div><div class="row"><div class="sp tm">${hm(main.starts_at)}</div>${joinBtn(main)}</div>${rest.length ? `<div class="sep">${rest.map((c) => clRow(c, false)).join('')}</div>` : ''}</div>`;
+    if (next) return `<div class="hero"><div class="k">${t('noClass')}</div><div class="sep" style="border:0;margin:0;padding:0"><div class="k" style="margin-top:12px">${t('nextClass')}${clTag(next)}</div><div class="tt">${esc(next.title)}</div><div class="row"><div class="sp tm">${dayT(next.starts_at)} · ${hm(next.starts_at)}</div>${joinBtn(next)}</div></div></div>`;
+    return `<div class="hero"><div class="k">${t('liveNow')}</div><div class="tt" style="font-size:17px">${t('noClass')}</div></div>`;
+  };
   async function homeRows() {
     const [bq, en, sch, fq] = await Promise.all([sb.from('batches').select('*').eq('status', 'active').eq('is_open', true).order('created_at'), sb.from('enrollments').select('batch_id,status').eq('student_id', me.id), sb.rpc('batch_schedule'), sb.from('faculty').select('*').eq('active', true).order('full_name')]);
     const sched = {}; ((sch && sch.data) || []).forEach((r) => { (sched[r.batch_id] = sched[r.batch_id] || []).push(r); });
@@ -1033,7 +1040,7 @@
     const em = Object.fromEntries((en.data || []).map((e) => [e.batch_id, e]));
     const sched = {}; ((sch && sch.data) || []).forEach((r) => { (sched[r.batch_id] = sched[r.batch_id] || []).push(r); });
     const list = (b.data || []).filter((x) => (fbClass === 'common' ? !x.class_level : x.class_level === fbClass));
-    const grid = [...CLASS_KEYS, 'common'].map((k) => `<button onclick="__fc2('${k}')" style="border:0;border-radius:14px;padding:14px 4px;font:700 14px inherit;font-family:inherit;cursor:pointer;${fbClass === k ? 'background:var(--blue);color:#fff' : (me.class_level === k ? 'background:#DCE8FF;color:var(--blue)' : 'background:#E3E8F3;color:var(--ink)')}">${k === 'common' ? t('commonCourse') : clsName(k)}</button>`).join('');
+    const grid = [...CLASS_KEYS, 'common'].map((k) => `<button onclick="__fc2('${k}')" style="border:0;border-radius:14px;padding:14px 4px;font:700 14px inherit;font-family:inherit;cursor:pointer;${fbClass === k ? 'background:var(--blue);color:#fff' : (me.class_level === k ? 'background:#E3E3E6;color:var(--blue)' : 'background:#E3E8F3;color:var(--ink)')}">${k === 'common' ? t('commonCourse') : clsName(k)}</button>`).join('');
     const tabBtn = (k, lbl) => `<button onclick="__ft('${k}')" style="flex:1;border:0;padding:10px;font:700 14px inherit;font-family:inherit;background:none;cursor:pointer;border-bottom:3px solid ${fbTab === k ? 'var(--blue)' : 'transparent'};color:${fbTab === k ? 'var(--blue)' : 'var(--muted)'}">${lbl}</button>`;
     let body;
     if (fbTab === 'b') body = list.length ? list.map((x) => bCardLite(x, sched, em)).join('') : `<div class="muted">${t('noBatch')}</div>`;
