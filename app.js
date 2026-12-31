@@ -41,6 +41,7 @@
     if (error) return false;
     const url = sb.storage.from('avatars').getPublicUrl(path).data.publicUrl + '?v=' + Date.now();
     const { error: e2 } = await sb.from('profiles').update({ photo_url: url }).eq('id', uid);
+    if (me && me.role === 'teacher') await sb.from('faculty').update({ photo_url: url }).eq('profile_id', uid);
     return !e2;
   }
   const statusPill = (s, due) => {
@@ -788,7 +789,7 @@
       return `<div class="card"><b>${esc(cl.title)}</b> ${cancelled ? pill('p-bad', 'cancelledW') : ''}${s.need_sub ? ' ' + pill('p-warn', 'needSub') : ''}<div class="muted">${fmt(cl.starts_at)}</div>
         <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${!cancelled ? `<a class="pill p-ok" style="text-decoration:none" href="#/live/${cl.id}">${t('lvOpen')}</a>` : ''}${cl.meet_url && !cancelled ? `<a class="pill p-blue" style="text-decoration:none" href="${esc(cl.meet_url)}" target="_blank" rel="noopener">${t('join')}</a>` : ''}
         ${!s.sub_confirmed ? `<button class="pill p-ok" style="border:0;cursor:pointer;font-family:inherit" onclick="__t('take','${cl.id}')">${t('takeIt')}</button>` : (!s.need_sub && !cancelled ? `<button class="pill p-warn" style="border:0;cursor:pointer;font-family:inherit" onclick="__t('leave','${cl.id}')">${t('cantTake')}</button>` : '')}</div></div>`; }).join('');
-    $app.innerHTML = top(t('mineT'), me.full_name, null, avatar(me, 44, true)) + `<main><a href="#/extra" class="card" style="display:block;text-decoration:none;color:var(--blue);font-weight:700;margin-bottom:10px">＋ ${t('extraT')} ›</a><a href="#/index" class="card" style="display:block;text-decoration:none;color:var(--blue);font-weight:700;margin-bottom:10px">☰ ${t('ixMine')} ›</a>${list || `<div class="card muted">${t('noMine')}</div>`}</main>${tabs('mine')}`;
+    $app.innerHTML = top(t('mineT'), me.full_name, null, avatar(me, 44, true)) + `<main><a href="#/extra" class="card" style="display:block;text-decoration:none;color:var(--blue);font-weight:700;margin-bottom:10px">＋ ${t('extraT')} ›</a><a href="#/index" class="card" style="display:block;text-decoration:none;color:var(--blue);font-weight:700;margin-bottom:10px">☰ ${t('ixMine')} ›</a><a href="#/card" class="card" style="display:block;text-decoration:none;color:var(--blue);font-weight:700;margin-bottom:10px">${t('tcMine')} ›</a>${list || `<div class="card muted">${t('noMine')}</div>`}</main>${tabs('mine')}`;
     const avin = document.getElementById('avin');
     if (avin) avin.onchange = async () => { if (!avin.files[0]) return; const ok = await uploadAvatar(me.id, avin.files[0]); if (ok) { await boot(); mineScreen(); } else alert(t('err')); };
     window.__t = async (act, id) => {
@@ -1279,13 +1280,102 @@
       + (sum > 0 ? `<label>${t('feTake')}</label><div style="display:flex;gap:8px"><input id="sfa" type="number" inputmode="numeric" value="${sum}" style="flex:1"><select id="sfm" style="flex:1" onchange="__sf('m')">${['cash', 'bkash', 'nagad'].map((k) => `<option value="${k}">${t(METH[k])}</option>`).join('')}</select></div><div id="sftw" style="display:none"><label>TrxID</label><input id="sft" autocapitalize="characters" autocomplete="off"></div><button class="btn" style="margin-top:10px" onclick="__sf('take')">${t('feTakeB')}</button>${p.guardian_phone ? `<a class="btn" style="text-decoration:none;margin-top:8px;background:var(--ok)" target="_blank" rel="noopener" href="https://wa.me/88${esc(p.guardian_phone)}?text=${encodeURIComponent(msg)}">${t('feRemB')}</a>` : ''}` : `<div class="muted" style="margin-top:8px">${t('feGoVer')}</div>`)
       : `<div class="muted" style="margin-top:6px">✓ ${t('feNone')}</div>`}<div id="sfh"></div></div>`;
   }
-  let adminTab = 'pending', adminQ = '', facEdit = null, stCls = null, stBatch = null, stOne = null;
+  let adminTab = 'pending', adminQ = '', facEdit = null, tcOne = null, stCls = null, stBatch = null, stOne = null;
   // the server returns at most 1000 rows per call, so read page by page
   async function fetchAll(mk) {
     const data = [];
     for (let i = 0; ; i += 1000) { const r = await mk().range(i, i + 999); if (r.error) return r; data.push(...(r.data || [])); if (!r.data || r.data.length < 1000) return { data, error: null }; }
   }
   const CLASS_KEYS = ['5', '6', '7', '8', '9', '10', '11', '12', 'admission'];
+  // ---- Teacher card (photo, subject, classes, bio): one form for the office and the teacher ----
+  const kLabel = (c) => (c === 'admission' ? t('admissionOpt') : num(c));
+  function cardForm(cur, base, own, cancel) {
+    const v = cur || base || {}, sel = v.classes || [];
+    return `<div class="card"><h3 style="margin-top:0">${t('tcCard')}</h3>
+      <label style="margin-top:0">${t('facName')}</label><input id="fn" value="${esc(v.full_name || '')}">
+      <label>${t('facSubject')}</label><input id="fs" list="subjList" value="${esc(v.subject || '')}"><datalist id="subjList">${['গণিত', 'উচ্চতর গণিত', 'পদার্থবিজ্ঞান', 'রসায়ন', 'জীববিজ্ঞান', 'ইংরেজি', 'বাংলা', 'আইসিটি', 'সাধারণ বিজ্ঞান', 'বাংলাদেশ ও বিশ্বপরিচয়'].map((x) => `<option value="${x}">`).join('')}</datalist>
+      <label>${t('facClasses')}</label><div>${CLASS_KEYS.map((c) => `<label style="display:inline-flex;align-items:center;gap:6px;margin:6px 14px 6px 0;font-weight:600;color:var(--ink)"><input type="checkbox" class="fc" value="${c}" ${sel.includes(c) ? 'checked' : ''} style="width:20px;height:20px">${kLabel(c)}</label>`).join('')}</div>
+      <label>${t('facQual')}</label><input id="fq" placeholder="${esc(t('facQualPh'))}" value="${esc(v.qualification || '')}">
+      <label>${t('facExp')}</label><input id="fe" placeholder="${esc(t('facExpPh'))}" value="${esc(v.experience || '')}">
+      <label>${t('facPhoto')}</label><input id="fpic" type="file" accept="image/*">
+      <div class="err" id="ferr"></div><div style="display:flex;gap:8px;margin-top:10px"><button class="btn" id="fsave" style="flex:1">${t('fSave')}</button>${cancel ? `<button class="btn" style="flex:none;width:100px;background:#E3E8F3;color:var(--ink)" onclick="${cancel}">${t('fCancel')}</button>` : ''}</div></div>`;
+  }
+  // pid: the linked account (or null); own: the teacher is editing their own card
+  function wireCard(cur, base, pid, own, done) {
+    const $ = (x) => document.getElementById(x);
+    $('fsave').onclick = async () => {
+      const err = $('ferr'), b = $('fsave'); err.textContent = '';
+      const rec = { full_name: $('fn').value.trim(), subject: $('fs').value.trim(), classes: [...document.querySelectorAll('.fc:checked')].map((x) => x.value), qualification: $('fq').value.trim() || null, experience: $('fe').value.trim() || null };
+      if (!rec.full_name || !rec.subject || !rec.classes.length) { err.textContent = t('tcNeed'); return; }
+      b.disabled = true; let id = cur ? cur.id : null, e;
+      if (!cur || !cur.photo_url) { if (base && base.photo_url) rec.photo_url = base.photo_url; }
+      if (cur) e = (await sb.from('faculty').update(rec).eq('id', id)).error;
+      else { const r = await sb.from('faculty').insert({ ...rec, active: !pid, ...(pid ? { profile_id: pid } : {}) }).select('id').single(); e = r.error; id = r.data && r.data.id; }
+      if (e) { err.textContent = e.message; b.disabled = false; return; }
+      const pic = $('fpic').files[0];
+      if (pic) { try {
+        if (own) await uploadAvatar(me.id, pic);
+        else { const blob = await shrink(pic, 480), path = `faculty/${id}.jpg`; const up = await sb.storage.from('avatars').upload(path, blob, { upsert: true, contentType: 'image/jpeg' }); if (up.error) throw up.error;
+          await sb.from('faculty').update({ photo_url: sb.storage.from('avatars').getPublicUrl(path).data.publicUrl + '?v=' + Date.now() }).eq('id', id); }
+      } catch (x) { alert(t('tcPicErr')); } }
+      done(id);
+    };
+  }
+  async function myCardScreen() {
+    if (me.role !== 'teacher') { location.hash = '#/home'; return; }
+    const on = 'mine', nav = me.approved ? tabs(on) : ''; const hd = top(t('tcMine'), '', 'mine');
+    $app.innerHTML = hd + `<main>${t('loading')}</main>${nav}`;
+    const { data: cur } = await sb.from('faculty').select('*').eq('profile_id', me.id).maybeSingle();
+    $app.innerHTML = hd + `<main><div class="muted">${t(cur && cur.active ? 'tcOnT' : 'tcOffT')}</div>${cardForm(cur, me, true, '')}</main>${nav}`;
+    wireCard(cur, me, me.id, true, async () => { alert('✓ ' + t('dySaved')); await boot(); location.hash = '#/mine'; });
+  }
+  // ---- Teachers: account + card in one place ----
+  function teachersTab(c) {
+    const { head, bar, isAdmin, people, faculty, batches, slots, searchBox, wireSearch, showX } = c;
+    const accs = people.filter((p) => p.role === 'teacher'), fOf = (id) => faculty.find((f) => f.profile_id === id) || null;
+    const all = [...accs.map((p) => ({ k: 'p' + p.id, p, f: fOf(p.id) })), ...faculty.filter((f) => !accs.some((p) => p.id === f.profile_id)).map((f) => ({ k: 'f' + f.id, p: null, f }))];
+    const nm = (x) => (x.f || x.p).full_name || '', sub = (x) => (x.f || x.p).subject || '', pic = (x) => ({ full_name: nm(x), photo_url: (x.f && x.f.photo_url) || (x.p && x.p.photo_url) });
+    const pills = (x) => [x.p && !x.p.approved ? pill('p-bad', 'tcWait') : '', x.p && x.p.suspended ? pill('p-bad', 'suPill') : '', x.f && x.f.active ? pill('p-ok', 'tcOn') : '', x.p ? '' : pill('p-warn', 'tcNoAcc')].filter(Boolean).join(' ');
+    const show = (b) => { $app.innerHTML = head() + `<main>${bar}${b}</main>${tabs('admin')}`; };
+    window.__tc = async (act, v, el) => {
+      let e = null; const x = all.find((z) => z.k === tcOne);
+      if (act === 'one') { tcOne = v || null; facEdit = null; window.scrollTo(0, 0); return teachersTab(c); }
+      if (act === 'new' || act === 'ed') { if (act === 'new') tcOne = null; facEdit = v || null; window.scrollTo(0, 0); return teachersTab(c); }
+      if (act === 'home') {
+        if (!x.f || !(x.f.classes || []).length) { alert(t('tcFirst')); facEdit = 'one'; return teachersTab(c); }
+        e = (await sb.from('faculty').update({ active: !x.f.active }).eq('id', x.f.id)).error; }
+      if (act === 'link') { const pid = el.value; if (!pid) return; const own = fOf(pid), p = accs.find((z) => z.id === pid);
+        if (!confirm(`${x.f.full_name} = ${p.full_name}\n${t('tcLinkQ')}`)) { el.value = ''; return; }
+        if (own) { e = (await sb.from('faculty').update({ active: x.f.active, photo_url: own.photo_url || x.f.photo_url }).eq('id', own.id)).error; if (!e) e = (await sb.from('faculty').delete().eq('id', x.f.id)).error; }
+        else e = (await sb.from('faculty').update({ profile_id: pid }).eq('id', x.f.id)).error;
+        if (!e) tcOne = 'p' + pid; }
+      if (e) alert(e.message || t('err')); adminScreen();
+    };
+    if (facEdit === 'new') { show(`<div class="muted">${t('tcNewH')}</div>` + cardForm(null, null, false, "__tc('new','')")); return wireCard(null, null, null, false, (id) => { facEdit = null; tcOne = 'f' + id; adminScreen(); }); }
+    const x = tcOne && all.find((z) => z.k === tcOne);
+    if (x && facEdit) { show(cardForm(x.f, x.p, false, "__tc('ed','')")); return wireCard(x.f, x.p, x.p && x.p.id, false, () => { facEdit = null; adminScreen(); }); }
+    if (x) {
+      const { p, f } = x, B = (cls, js, k) => `<button class="pill ${cls}" style="border:0;cursor:pointer;font-family:inherit;padding:10px 14px" onclick="${js}">${t(k)}</button>`;
+      const bs = p ? batches.filter((b) => (b.staff_ids || []).includes(p.id) || slots.some((z) => z.batch_id === b.id && z.teacher_id === p.id)) : [];
+      return show(`<div class="bvcr"><a onclick="__tc('one','')">‹ ${t('back')}</a></div>
+        ${p && !p.approved ? `<div class="card" style="border-color:#F3B4B4;background:#FFF5F5"><b>${t('tcWait')}</b>${isAdmin ? `<button class="btn" style="margin-top:10px;background:var(--ok)" onclick="__adm('apT','${p.id}')">${t('approve')}</button>` : ''}</div>` : ''}
+        <div class="card"><div class="row" style="gap:14px;align-items:center">${avatar(pic(x), 64)}<div class="sp"><b style="font-size:19px">${esc(nm(x))}</b><div class="muted">${esc(sub(x))}</div>${pills(x) ? `<div style="margin-top:4px">${pills(x)}</div>` : ''}</div></div>
+          ${f ? `<div style="margin-top:12px;border-top:1px solid #EEE;padding-top:10px">${[['facClasses', (f.classes || []).map(kLabel).join(', ')], ['facQual', f.qualification], ['facExp', f.experience]].map(([k, v]) => `<div style="margin-bottom:8px"><div class="muted" style="font-size:13px">${t(k)}</div><b>${esc(v || '—')}</b></div>`).join('')}</div>` : `<div class="muted" style="margin-top:12px">${t('tcNoCard')}</div>`}
+          ${p && p.phone ? `<div class="row" style="border-top:1px solid #EEE;padding-top:10px"><div class="sp"><div class="muted" style="font-size:13px">${t('phone')}</div><b>${esc(p.phone)}</b></div><a class="pill p-ok" style="text-decoration:none;padding:9px 16px" href="tel:${esc(p.phone)}">${t('stCall')}</a></div>` : ''}
+          <div style="margin-top:12px">${B('p-blue', "__tc('ed','one')", 'tcEdit')}</div></div>
+        <div class="card row" style="cursor:pointer" onclick="__tc('home')"><div class="sp"><b>${t('tcHome')}</b><div class="muted" style="font-size:13px">${t('tcHomeH')}</div></div><span style="flex:none;width:52px;height:30px;border-radius:99px;background:${f && f.active ? 'var(--ok)' : '#C9CCD3'};position:relative"><span style="position:absolute;top:3px;${f && f.active ? 'right' : 'left'}:3px;width:24px;height:24px;border-radius:50%;background:#fff"></span></span></div>
+        ${p ? `<div class="card"><b>${t('tcBatches')}</b>${bs.map((b) => `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;margin-top:8px;cursor:pointer" onclick="__o2('${b.id}')"><div class="sp"><b>${esc(b.subject || b.name)}</b><div class="muted">${esc(lvlName(b.class_level || 'common') + ' · ' + slotLines(slots, b)[0])}</div></div><span class="muted" style="font-size:20px">›</span></div>`).join('') || `<div class="muted" style="margin-top:6px">${t('tcNoB')}</div>`}</div>`
+        : `<div class="card"><b>${t('tcNoAcc')}</b><div class="muted" style="font-size:14px;margin:6px 0">${t('tcLinkH')}</div>${accs.length ? `<select onchange="__tc('link','',this)"><option value="">${t('tcLink')}</option>${accs.map((a) => `<option value="${a.id}">${esc(a.full_name + (a.phone ? ' · ' + a.phone : ''))}</option>`).join('')}</select>` : ''}</div>`}
+        ${isAdmin || !p ? `<div class="card"><div style="display:flex;gap:8px;flex-wrap:wrap">${p ? B('p-blue', `__adm('pw','${p.id}')`, 'pePw') + (p.suspended ? B('p-ok', `__adm('un','${p.id}')`, 'suOpen') : B('p-warn', `__adm('su','${p.id}')`, 'suDo')) + B('p-bad', `__adm('del','${p.id}')`, 'del') : B('p-bad', `__adm('fd','${f.id}')`, 'del')}</div></div>` : ''}`);
+    }
+    tcOne = null; facEdit = null;
+    show(`<button class="btn" style="margin-bottom:12px" onclick="__tc('new','new')">＋ ${t('addFac')}</button>${searchBox}<div id="alist"></div>`);
+    wireSearch(() => { const q = adminQ.trim().toLowerCase();
+      const l = all.filter((z) => !q || [nm(z), sub(z), z.p && z.p.phone].some((v) => String(v || '').toLowerCase().includes(q))).sort((a, b) => ((b.p && !b.p.approved ? 1 : 0) - (a.p && !a.p.approved ? 1 : 0)) || nm(a).localeCompare(nm(b), 'bn'));
+      document.getElementById('alist').innerHTML = l.length ? `<div class="card" style="padding-top:4px">${l.map((z) => `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;gap:12px;cursor:pointer" onclick="__tc('one','${z.k}')">${avatar(pic(z), 46)}<div class="sp" style="min-width:0"><b>${esc(nm(z))}</b><div class="muted">${esc(sub(z))}</div>${pills(z) ? `<div style="margin-top:3px">${pills(z)}</div>` : ''}</div><span class="muted" style="font-size:20px">›</span></div>`).join('')}</div>` : `<div class="muted">${t('tcEmpty')}</div>`; showX(); });
+  }
+  window.__o2 = (id) => { adminTab = 'batches'; bvOne = id; bvRt = false; batchEdit = null; window.scrollTo(0, 0); adminScreen(); };
+
   // ---- New admission by the office ----
   function admitForm(c, show, bName, lvl) {
     const { batches } = c; let uid = null, madePw = '';
@@ -1425,8 +1515,8 @@
     const pendE = enrolls.filter((e) => e.status === 'pending' && byId[e.student_id]);
     const bq = isAdmin ? batches.filter((b) => b.status === 'pending' || (b.status === 'active' && b.pending)).length + slots.filter((s) => (!s.approved && !(bm[s.batch_id] && bm[s.batch_id].status === 'pending')) || (s.approved && s.pending)).length : 0;
     const cnt = pendT.length + pendE.length + bq;
-    const tabsList = isAdmin ? ['pending', 'batches', 'routine', 'chapters', 'student', 'fees', 'teacher', 'parent', 'assistant', 'faculty'] : ['pending', 'batches', 'routine', 'chapters', 'student', 'fees', 'faculty'];
-    const tabLabel = { pending: 'pendTab', student: 'studentsTab', fees: 'feTab', teacher: 'teachersTab', parent: 'parentsTab', assistant: 'tabAssist', faculty: 'tabFaculty', batches: 'tabBatches', routine: 'tabRoutine', classes: 'tabClasses', chapters: 'tabChapters' };
+    const tabsList = isAdmin ? ['pending', 'batches', 'routine', 'chapters', 'student', 'fees', 'teacher', 'parent', 'assistant'] : ['pending', 'batches', 'routine', 'chapters', 'student', 'fees', 'teacher'];
+    const tabLabel = { pending: 'pendTab', student: 'studentsTab', fees: 'feTab', teacher: 'tcTab', parent: 'parentsTab', assistant: 'tabAssist', batches: 'tabBatches', routine: 'tabRoutine', classes: 'tabClasses', chapters: 'tabChapters' };
     const clsTxt = (p) => (p.class_level ? (p.class_level === 'admission' ? t('admissionOpt') : t('classWord') + ' ' + num(p.class_level)) : '');
     const clsKey = (c) => (c === 'admission' ? t('admissionOpt') : num(c));
     const btn = (cls, act, id, label) => `<button class="pill ${cls}" style="border:0;cursor:pointer;font-family:inherit;margin:2px 0 2px 6px" onclick="__adm('${act}','${id}')">${t(label)}</button>`;
@@ -1452,7 +1542,7 @@
     const showX = () => { const x = document.getElementById('ax'); if (x) x.style.display = adminQ ? 'block' : 'none'; };
 
     if (adminTab === 'pending') {
-      const body = (isAdmin ? `<h3 style="margin:4px 0 8px">${t('teacherReq')}</h3>` + (pendT.length ? pendT.map((p) => row(p, btn('p-ok', 'apT', p.id, 'approve') + btn('p-bad', 'del', p.id, 'del'))).join('') : `<div class="muted" style="margin-bottom:10px">${t('nothingPending')}</div>`) : '')
+      const body = (isAdmin ? `<h3 style="margin:4px 0 8px">${t('teacherReq')}</h3>` + (pendT.length ? pendT.map((p) => row(p, btn('p-ok', 'apT', p.id, 'approve') + btn('p-bad', 'del', p.id, 'del'), ((f) => (f ? `<div class="muted">${esc([f.qualification, f.experience].filter(Boolean).join(' · '))}</div>` : ''))(faculty.find((f) => f.profile_id === p.id)))).join('') : `<div class="muted" style="margin-bottom:10px">${t('nothingPending')}</div>`) : '')
         + `<h3 style="margin:14px 0 8px">${t('enrollReq')}</h3>` + (pendE.length ? pendE.map((e) => { const p = byId[e.student_id]; const b = bm[e.batch_id];
           return row(p, btn('p-ok', 'apE', e.id, 'approve') + btn('p-bad', 'rjE', e.id, 'reject'), `<div class="muted">→ <b style="color:var(--ink)">${esc(b ? (b.subject || b.name) : '')}</b></div>`); }).join('') : `<div class="muted">${t('nothingPending')}</div>`);
       $app.innerHTML = head() + `<main>${bar}${body}${isAdmin ? pendApprovals({ batches, slots, byId, bm }) : ''}</main>${tabs('admin')}`;
@@ -1462,45 +1552,8 @@
       studentsTab({ head, bar, isAdmin, people, byId, batches, slots, bm, enrolls, searchBox, wireSearch, showX, dues: duq.data || [] });
     } else if (adminTab === 'fees') {
       await feesTab({ head, bar, isAdmin, byId, batches, slots, bm });
-    } else if (adminTab === 'faculty') {
-      const cur = facEdit && facEdit !== 'new' ? faculty.find((f) => f.id === facEdit) : null;
-      const sel = cur ? cur.classes || [] : [];
-      const form = facEdit ? `<div class="card"><h3 style="margin-top:0">${cur ? t('fEdit') : t('addFac')}</h3>
-        <label style="margin-top:0">${t('facName')}</label><input id="fn" value="${esc(cur ? cur.full_name : '')}">
-        <label>${t('facSubject')}</label><input id="fs" list="subjList" value="${esc(cur ? cur.subject : '')}"><datalist id="subjList">${['গণিত', 'উচ্চতর গণিত', 'পদার্থবিজ্ঞান', 'রসায়ন', 'জীববিজ্ঞান', 'ইংরেজি', 'বাংলা', 'আইসিটি', 'সাধারণ বিজ্ঞান', 'বাংলাদেশ ও বিশ্বপরিচয়'].map((s) => `<option value="${s}">`).join('')}</datalist>
-        <label>${t('facClasses')}</label><div>${CLASS_KEYS.map((c) => `<label style="display:inline-flex;align-items:center;gap:4px;margin:4px 12px 4px 0;font-weight:600"><input type="checkbox" class="fc" value="${c}" ${sel.includes(c) ? 'checked' : ''} style="width:18px;height:18px">${clsKey(c)}</label>`).join('')}</div>
-        <label>${t('facQual')}</label><input id="fq" placeholder="${esc(t('facQualPh'))}" value="${esc(cur ? cur.qualification || '' : '')}">
-        <label>${t('facExp')}</label><input id="fe" placeholder="${esc(t('facExpPh'))}" value="${esc(cur ? cur.experience || '' : '')}">
-        <label>${t('facPhoto')}</label><input id="fpic" type="file" accept="image/*">
-        <label style="display:flex;align-items:center;gap:8px;font-weight:600"><input type="checkbox" id="fa" ${!cur || cur.active ? 'checked' : ''} style="width:18px;height:18px">${t('facShow')}</label>
-        <div class="err" id="ferr"></div><div style="height:10px"></div>
-        <div style="display:flex;gap:8px"><button class="btn" id="fsave" style="flex:1">${t('fSave')}</button><button class="btn" id="fcancel" style="flex:none;width:100px;background:#E3E8F3;color:var(--ink)">${t('fCancel')}</button></div></div>` : '';
-      const list = faculty.length ? faculty.map((f) => `<div class="card" style="display:flex;gap:12px;align-items:center">${avatar(f, 44)}<div class="sp" style="min-width:0"><b>${esc(f.full_name)}</b>${f.active ? '' : ` <span class="pill p-warn">${t('hiddenW')}</span>`}<div class="muted">${esc(f.subject)} · ${(f.classes || []).map(clsKey).join(', ')}</div><div class="muted">${esc([f.qualification, f.experience].filter(Boolean).join(' · '))}</div></div><div style="flex:none">${btn('p-blue', 'fe', f.id, 'fEdit')}${btn('p-bad', 'fd', f.id, 'del')}</div></div>`).join('') : `<div class="muted">${t('noFac')}</div>`;
-      $app.innerHTML = head() + `<main>${bar}${facEdit ? '' : `<button class="btn" id="fadd" style="margin-bottom:12px">＋ ${t('addFac')}</button>`}${form}${facEdit ? '' : list}</main>${tabs('admin')}`;
-      const fadd = document.getElementById('fadd'); if (fadd) fadd.onclick = () => { facEdit = 'new'; adminScreen(); };
-      const fcancel = document.getElementById('fcancel'); if (fcancel) fcancel.onclick = () => { facEdit = null; adminScreen(); };
-      const fsave = document.getElementById('fsave');
-      if (fsave) fsave.onclick = async () => {
-        const err = document.getElementById('ferr'); err.textContent = '';
-        const rec = { full_name: document.getElementById('fn').value.trim(), subject: document.getElementById('fs').value.trim(),
-          classes: [...document.querySelectorAll('.fc:checked')].map((x) => x.value), qualification: document.getElementById('fq').value.trim() || null,
-          experience: document.getElementById('fe').value.trim() || null, active: document.getElementById('fa').checked };
-        if (!rec.full_name || !rec.subject) { err.textContent = t('facNeed'); return; }
-        fsave.disabled = true;
-        let id = cur ? cur.id : null; let e1;
-        if (cur) e1 = (await sb.from('faculty').update(rec).eq('id', id)).error;
-        else { const r = await sb.from('faculty').insert(rec).select('id').single(); e1 = r.error; id = r.data && r.data.id; }
-        if (e1) { err.textContent = e1.message; fsave.disabled = false; return; }
-        const pic = document.getElementById('fpic').files[0];
-        if (pic && id) {
-          try {
-            const blob = await shrink(pic, 480); const path = `faculty/${id}.jpg`;
-            const up = await sb.storage.from('avatars').upload(path, blob, { upsert: true, contentType: 'image/jpeg' });
-            if (!up.error) await sb.from('faculty').update({ photo_url: sb.storage.from('avatars').getPublicUrl(path).data.publicUrl + '?v=' + Date.now() }).eq('id', id);
-          } catch (e) {}
-        }
-        facEdit = null; adminScreen();
-      };
+    } else if (adminTab === 'teacher') {
+      teachersTab({ head, bar, isAdmin, people, faculty, batches, slots, searchBox, wireSearch, showX });
     } else {
       $app.innerHTML = head() + `<main>${bar}${searchBox}<div id="alist"></div>${adminTab === 'assistant' && isAdmin ? `<div class="card"><b>＋ ${t('asAdd')}</b><div class="muted" style="font-size:14px;margin:6px 0 10px">${t('asHow')}</div><input id="asq" inputmode="tel" placeholder="${esc(t('phonePh'))}"><div id="asr" style="margin-top:10px"></div></div>` : ''}</main>${tabs('admin')}`;
       const asq = document.getElementById('asq');
@@ -1513,7 +1566,6 @@
         document.getElementById('alist').innerHTML = list.length ? list.map((p) => {
           let acts = '';
           if (isAdmin) {
-            if (p.role === 'teacher' && !p.approved) acts += btn('p-ok', 'apT', p.id, 'approve');
             acts += btn('p-blue', 'pw', p.id, 'pePw') + (p.suspended ? btn('p-ok', 'un', p.id, 'suOpen') : btn('p-warn', 'su', p.id, 'suDo')) + btn('p-bad', 'del', p.id, 'del');
           }
           return row(p, acts, (p.suspended ? pill('p-bad', 'suPill') : '') + enrInfo(p));
@@ -1521,7 +1573,7 @@
         showX();
       });
     }
-    window.__admTab = (k) => { adminTab = k; adminQ = ''; facEdit = null; batchEdit = null; slotEdit = null; bvOne = null; bvRt = false; chClass = null; chSubj = null; stCls = null; stBatch = null; stOne = null; stNew = false; feMon = null; feCls = null; feB = null; feAll = false; dayOff = 0; gridCls = ''; gridTeacher = ''; adminScreen(); };
+    window.__admTab = (k) => { adminTab = k; adminQ = ''; facEdit = null; tcOne = null; batchEdit = null; slotEdit = null; bvOne = null; bvRt = false; chClass = null; chSubj = null; stCls = null; stBatch = null; stOne = null; stNew = false; feMon = null; feCls = null; feB = null; feAll = false; dayOff = 0; gridCls = ''; gridTeacher = ''; adminScreen(); };
     window.__adm = async (act, id) => {
       let err = null;
       if (act === 'apT') err = (await sb.from('profiles').update({ approved: true }).eq('id', id)).error;
@@ -1535,18 +1587,17 @@
         const r = await sb.rpc('staff_set_password', { uid: id, pw: pw.trim() }); if (r.error) { alert(rpcMsg(r.error)); return; }
         prompt(t('pePwDone'), `${t('pePwLogin')}: ${r.data} · ${t('pw')}: ${pw.trim()}`); return;
       }
-      else if (act === 'su' || act === 'un') { if (!confirm(t(act === 'su' ? 'suAsk' : 'suOpenAsk'))) return; const r = await sb.rpc('admin_suspend', { uid: id, stop: act === 'su' }); if (r.error) { alert(rpcMsg(r.error)); return; } }
-      else if (act === 'fe') { facEdit = id; adminScreen(); return; }
+      else if (act === 'su' || act === 'un') { if (!confirm(t(act === 'su' ? 'suAsk' : 'suOpenAsk'))) return; const r = await sb.rpc('admin_suspend', { uid: id, stop: act === 'su' }); if (r.error) { alert(rpcMsg(r.error)); return; } if (act === 'su' && byId[id].role === 'teacher') await sb.from('faculty').update({ active: false }).eq('profile_id', id); }
       else if (act === 'fd') { if (!confirm(t('delFacConfirm'))) return; err = (await sb.from('faculty').delete().eq('id', id)).error; }
       if (err) { alert(err.message || t('err')); return; }
-      if (act === 'del' || act === 'mkA') stOne = null;
+      if (['del', 'mkA', 'fd'].includes(act)) { stOne = null; tcOne = null; }
       adminScreen();
     };
   }
 
   function pendingScreen() {
     $app.innerHTML = `${top(t('pendT'), me.full_name)}<main><div class="card"><div style="text-align:center;padding:8px 0">${avatar(me, 72).replace('<div style="flex:none">', '<div style="display:inline-block">')}<h3 style="margin:12px 0 6px">${t('pendH')}</h3><div class="muted">${t('pendMsg')}</div></div></div>
-      <button class="btn" id="rf">${t('recheck')}</button><div style="height:10px"></div><a href="#/logout" style="display:block;text-align:center;color:var(--blue);font-weight:600;text-decoration:none">${t('logout')}</a></main>`;
+      <a class="btn" style="text-decoration:none" href="#/card">${t('tcWrite')}</a><div style="height:10px"></div><button class="btn ghost" id="rf">${t('recheck')}</button><div style="height:10px"></div><a href="#/logout" style="display:block;text-align:center;color:var(--blue);font-weight:600;text-decoration:none">${t('logout')}</a></main>`;
     document.getElementById('rf').onclick = async () => { await boot(); render(); };
   }
 
@@ -1759,6 +1810,7 @@
       if (r === 'reset') return resetScreen();
       if (!me) { location.hash = '#/login'; return; }
       if (me.suspended) { $app.innerHTML = top(t('suT'), me.full_name) + `<main><div class="card" style="text-align:center"><b>${t('suMsg')}</b></div><a href="#/logout" class="btn" style="display:flex;align-items:center;justify-content:center;text-decoration:none">${t('logout')}</a></main>`; return; }
+      if (r === 'card') return await myCardScreen();
       if (me.role === 'teacher' && !me.approved) return pendingScreen();
       if (r === 'admin') { if (me.role !== 'admin' && me.role !== 'assistant') { location.hash = '#/home'; return; } return await adminScreen(); }
       if (r === 'home' && (me.role === 'admin' || me.role === 'assistant')) { location.hash = '#/admin'; return; }
