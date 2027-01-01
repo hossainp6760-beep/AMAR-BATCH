@@ -54,29 +54,25 @@
   function splash() {
     $app.innerHTML = `<div class="splash"><div style="position:absolute;top:-120px;right:-140px;width:360px;height:360px;border-radius:50%;background:#1F5FD6;opacity:.22"></div>
       <div style="position:absolute;top:16px;right:16px;z-index:2">${toggle()}</div>
-      <div class="logo">${BOOK(88)}<div style="font-size:34px;font-weight:700">${t('app')}</div><div style="font-size:15px;font-weight:600;color:#CFE0FF">${t('academy')}</div><div style="font-size:14px;color:#B9C9F2">${t('slogan')}</div></div>
-      <div style="flex:1"></div>
+      <div class="logo" style="position:relative">${BOOK(88)}<div style="font-size:34px;font-weight:700">${t('app')}</div><div style="font-size:15px;font-weight:600;color:#CFE0FF">${t('academy')}</div><div style="font-size:14px;color:#B9C9F2">${t('slogan')}</div></div>
+      <div style="flex:1;max-height:72px;min-height:28px"></div>
       <div style="font-size:30px;font-weight:700;line-height:1.2;position:relative">${t('hero')}</div>
       <div style="font-size:16px;line-height:1.6;color:#D3DDF7;margin:12px 0 24px;position:relative">${t('heroSub')}</div>
       <a href="#/signup" class="btn" style="background:#1F6FEB;text-decoration:none;position:relative">${t('start')}</a>
-      <div style="text-align:center;margin-top:16px;position:relative"><a href="#/login" style="color:#D3DDF7;text-decoration:none">${t('haveAcc')}</a></div></div>`;
+      <div style="margin-top:12px;position:relative"><a href="#/login" class="btn" style="background:transparent;border:1.5px solid #5B6785;color:#fff;text-decoration:none">${t('haveAcc')}</a></div></div>`;
   }
 
   const authEmail = (v) => (v.includes('@') ? v : `${v.replace(/\s/g, '')}@${cfg.EMAIL_DOMAIN}`);
-  let loginRole = 'student';
   function login() {
-    const tabBtn = (r, k) => `<button onclick="__role('${r}')" style="flex:1;border:0;border-radius:12px;padding:10px 0;font:700 14px inherit;font-family:inherit;cursor:pointer;${loginRole === r ? 'background:var(--blue);color:#fff' : 'background:transparent;color:var(--muted)'}">${t(k)}</button>`;
     const logo = `<svg width="64" height="50" viewBox="0 0 72 56" aria-label="logo"><path d="M36 12C30 7 18 5 6 8V46C18 43 30 45 36 50Z" fill="#0D1B4C"/><path d="M36 12C42 7 54 5 66 8V46C54 43 42 45 36 50Z" fill="#1F5FD6"/><path d="M13 18c6-1 11 0 16 2M13 26c6-1 11 0 16 2M13 34c6-1 11 0 16 2M59 18c-6-1-11 0-16 2M59 26c-6-1-11 0-16 2M59 34c-6-1-11 0-16 2" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>`;
     $app.innerHTML = `<div style="padding:10px 18px 0"><div class="row"><div class="sp"></div>${toggle(true)}</div></div>
       <main><div style="text-align:center;margin-top:6px">${logo}<div style="font-size:20px;font-weight:700;color:var(--navy)">${t('academy')}</div><div style="font-size:14px;font-weight:600;color:var(--navy)">${t('tracker')}</div></div>
       <div><div style="font-size:24px;font-weight:700">${t('welcomeBack')}</div><div class="muted">${t('loginSub2')}</div></div>
-      <div style="display:flex;background:#EAF0FB;border-radius:14px;padding:4px;gap:2px">${tabBtn('student', 'roleStudent')}${tabBtn('teacher', 'roleTeacher')}</div>
-      <div class="card"><label style="margin-top:0">${t('sidOrPhone')}</label><input id="sid" placeholder="${esc(loginRole === 'student' ? t('lgPh') : t('phonePh'))}" autocapitalize="characters" autocomplete="username">${loginRole === 'student' ? `<div class="muted" style="font-size:13px;margin-top:6px">${t('lgHint')}</div>` : ''}
+      <div class="card"><label style="margin-top:0">${t('sidOrPhone')}</label><input id="sid" placeholder="${esc(t('lgPh'))}" autocapitalize="characters" autocomplete="username"><div class="muted" style="font-size:13px;margin-top:6px">${t('lgHint')}</div>
       <label>${t('pw')}</label><div style="position:relative"><input id="pw" type="password" autocomplete="current-password" style="padding-right:64px"><button id="eye" type="button" style="position:absolute;right:8px;top:8px;height:32px;border:0;background:transparent;color:var(--blue);font:600 13px inherit;font-family:inherit;cursor:pointer">${t('showPw')}</button></div>
       <div style="text-align:right;margin-top:8px"><a href="javascript:void(0)" id="fg" style="color:var(--blue);font-size:13px;font-weight:600;text-decoration:none">${t('forgot')}</a></div>
       <div class="err" id="err"></div><div style="height:10px"></div><button class="btn" id="go">${t('login')}</button></div>
       <div style="text-align:center"><a href="#/signup" style="color:var(--blue);font-weight:600;text-decoration:none">${t('noAcc')}</a></div></main>`;
-    window.__role = (r) => { loginRole = r; login(); };
     document.getElementById('eye').onclick = () => { const p = document.getElementById('pw'); const show = p.type === 'password'; p.type = show ? 'text' : 'password'; };
     document.getElementById('fg').onclick = async () => {
       const v = document.getElementById('sid').value.trim().toLowerCase(); const err = document.getElementById('err');
@@ -87,15 +83,13 @@
       const sid = document.getElementById('sid').value.trim().toLowerCase().replace(/[০-৯]/g, (d) => '০১২৩৪৫৬৭৮৯'.indexOf(d));
       const pw = document.getElementById('pw').value, go = document.getElementById('go'); go.disabled = true;
       const ph = sid.replace(/[\s-]/g, ''); let tries = [authEmail(/^01\d{9}$/.test(ph) ? ph : sid)];
-      if (loginRole === 'student' && /^01\d{9}$/.test(ph)) { const { data: ids } = await sb.rpc('login_ids', { ph }); if (ids && ids.length) tries = [...ids.map((x) => authEmail(x)), ...tries]; }
+      if (/^01\d{9}$/.test(ph)) { const { data: ids } = await sb.rpc('login_ids', { ph }); if (ids && ids.length) tries = [...ids.map((x) => authEmail(x)), ...tries]; }
       let error = null;
       for (const email of tries) { error = (await sb.auth.signInWithPassword({ email, password: pw })).error; if (!error || error.code === 'user_banned') break; }
       go.disabled = false;
       if (error) { document.getElementById('err').textContent = t(error.code === 'user_banned' || /banned/i.test(error.message || '') ? 'suMsg' : 'badLogin'); return; }
       await boot();
       if (!me) { document.getElementById('err').textContent = 'Profile error: ' + (window.__bootErr || 'unknown'); return; }
-      const ok = loginRole === 'teacher' ? ['teacher', 'admin', 'assistant'].includes(me.role) : ['student', 'parent'].includes(me.role);
-      if (!ok) { await sb.auth.signOut(); me = null; document.getElementById('err').textContent = t('wrongRole'); return; }
       if (location.hash === '#/home') render(); else location.hash = '#/home';
     };
   }
@@ -1811,7 +1805,7 @@
     clearInterval(autoT);
     try {
       if (r === 'logout') { await sb.auth.signOut(); me = null; location.hash = '#/splash'; return; }
-      if (r === 'splash') return splash();
+      if (r === 'splash') { if (me) { location.hash = '#/home'; return; } return splash(); }
       if (r === 'login') return login();
       if (r === 'signup') return signup();
       if (r === 'reset') return resetScreen();
