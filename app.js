@@ -437,9 +437,9 @@
       if (bvCls) parts.push(bvCls === 'pend' ? `<a onclick="__bv('c','pend')">${t('bvPend')}</a>` : `<a onclick="__bv('c','${bvCls}')">${bvCls === 'common' ? t('commonCourse') : clsName(bvCls)}</a>`);
       if (bvSub) parts.push(`<b>${esc(bvSub)}</b>`);
       return `<div class="bvcr">${parts.join(' › ')}</div>`; };
+    const bGet = (b) => ({ text: [bSub(b), b.name, lvlName(bCls(b)), ...schedLines(b)].join(' '), cls: b.class_level });
     const drawList = () => {
-      const q = bvQ.trim().toLowerCase();
-      if (q) { const r = batches.filter((b) => (bSub(b) + ' ' + b.name).toLowerCase().includes(q)); return r.length ? r.map((x) => bCard(x)).join('') : `<div class="muted">${t('noBatch')}</div>`; }
+      if (bvQ.trim()) { const r = smartFind(batches, bvQ, bGet); return r.length ? r.map((x) => bCard(x)).join('') : `<div class="muted">${t('noBatch')}</div>`; }
       if (!bvCls) {
         const pc = batches.filter(isPend).length;
         const keys = [...ADM_KEYS, 'common'];
@@ -485,9 +485,8 @@
       ${!isAdmin ? `<div class="muted" style="font-size:12px;margin-top:8px">${t('needsApproval')}</div>` : ''}
       <div class="err" id="berr"></div><div style="height:10px"></div>
       <div style="display:flex;gap:8px"><button class="btn" id="bsave" style="flex:1">${t('fSave')}</button><button class="btn" id="bcancel" style="flex:none;width:100px;background:#E3E8F3;color:var(--ink)">${t('fCancel')}</button></div></div>` : '';
-    $app.innerHTML = head() + `<main>${bar}${batchEdit ? '' : `<button class="btn" id="badd" style="margin-bottom:12px">＋ ${t('newBatch')}</button><input id="bvq" class="bvq" placeholder="${t('bvSearch')}" value="${esc(bvQ)}">${bvQ.trim() ? '' : (bvCls ? crumb() : '')}<div id="bvl">${drawList()}</div>`}${form}</main>${tabs('admin')}`;
-    const bvq = document.getElementById('bvq');
-    if (bvq) bvq.oninput = () => { bvQ = bvq.value; const el = document.getElementById('bvl'); if (el) el.innerHTML = drawList(); };
+    $app.innerHTML = head() + `<main>${bar}${batchEdit ? '' : `<button class="btn" id="badd" style="margin-bottom:12px">＋ ${t('newBatch')}</button>${sBox('bvq', t('sbBat'), bvQ)}${bvQ.trim() ? '' : (bvCls ? crumb() : '')}<div id="bvl">${drawList()}</div>`}${form}</main>${tabs('admin')}`;
+    if (!batchEdit) wireBox('bvq', (v) => { bvQ = v; const el = document.getElementById('bvl'); if (el) el.innerHTML = drawList(); }, (q) => smartFind(batches, q, bGet).length);
     window.__bvAdd = async () => { const v = (document.getElementById('bvnew').value || '').trim(); if (!v || !bvCls || bvCls === 'pend') return;
       const pos = csub.filter((x) => x.class_level === bvCls).length + 1;
       const { error } = await sb.from('class_subjects').insert({ class_level: bvCls, subject: v, position: pos }); if (error) { alert(error.message); return; } adminScreen(); };
@@ -1158,6 +1157,63 @@
 
   const rpcMsg = (e) => { const k = ['NOT_ALLOWED', 'NAME_NEEDED', 'PHONE_BAD', 'PHONE_TAKEN', 'PW_SHORT', 'TRX_BAD', 'TRX_USED', 'ALREADY_PAID', 'AMOUNT_BAD', 'METHOD_BAD'].find((x) => (e.message || '').includes(x)); return k ? t({ NOT_ALLOWED: 'peNo', NAME_NEEDED: 'nameNeed', PHONE_BAD: 'phoneBad', PHONE_TAKEN: 'peTaken', PW_SHORT: 'pwShort', TRX_BAD: 'feTrxBad', TRX_USED: 'feTrxUsed', ALREADY_PAID: 'feAlready', AMOUNT_BAD: 'feAmtBad', METHOD_BAD: 'feMethBad' }[k]) : e.message || t('err'); };
   let stEdit = false, stNew = false, feMon = null, feCls = null, feB = null, feAll = false;
+  // ================= Search: typed or spoken, Bangla or English =================
+  const NUMW = { 'শূন্য': 0, 'জিরো': 0, zero: 0, 'এক': 1, 'ওয়ান': 1, one: 1, 'দুই': 2, 'টু': 2, two: 2, 'তিন': 3, 'থ্রি': 3, three: 3, 'চার': 4, 'ফোর': 4, four: 4, 'পাঁচ': 5, 'পাচ': 5, 'ফাইভ': 5, five: 5, 'পঞ্চম': 5, 'ছয়': 6, 'সিক্স': 6, six: 6, 'ষষ্ঠ': 6, 'সাত': 7, 'সেভেন': 7, seven: 7, 'সপ্তম': 7, 'আট': 8, 'এইট': 8, eight: 8, 'অষ্টম': 8, 'নয়': 9, 'নাইন': 9, nine: 9, 'নবম': 9, 'দশ': 10, 'টেন': 10, ten: 10, 'দশম': 10, 'এগারো': 11, 'ইলেভেন': 11, 'একাদশ': 11, eleven: 11, 'বারো': 12, 'টুয়েলভ': 12, 'দ্বাদশ': 12, twelve: 12 };
+  const SKIP = new Set(['স্যার', 'ম্যাডাম', 'sir', 'madam', 'শ্রেণি', 'শ্রেণী', 'শ্রেণির', 'শ্রেণীর', 'ক্লাস', 'ক্লাসের', 'class', 'খুঁজো', 'খোঁজো', 'খুঁজে', 'দাও', 'দেখাও', 'বের', 'করো', 'কর', 'নাম', 'আইডি', 'id', 'নম্বর', 'নাম্বার', 'মোবাইল', 'এবি', 'এ', 'বি', 'ab', 'ড্যাশ', 'ব্যাচ', 'ব্যাচের', 'স্টুডেন্ট', 'student', 'এর', 'কে', 'কি', 'একটু', 'আছে', 'কোথায়', 'চাই']);
+  // one spelling for য় ড় ঢ় (they exist in two forms), Bangla digits to 0-9
+  const sNorm = (x) => String(x || '').toLowerCase().normalize('NFC').replace(/[০-৯]/g, (d) => '০১২৩৪৫৬৭৮৯'.indexOf(d)).replace(/[.,।?!'"()\-_/·:ঃ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const NUMN = Object.fromEntries(Object.entries(NUMW).map(([k, v]) => [sNorm(k), v])), SKIPN = new Set([...SKIP].map(sNorm));
+  // sound skeleton: রহিম = Rahim = Roheem
+  const BNC = { 'ক': 'k', 'খ': 'k', 'গ': 'g', 'ঘ': 'g', 'ঙ': 'n', 'ং': 'n', 'চ': 'c', 'ছ': 'c', 'জ': 'j', 'ঝ': 'j', 'ঞ': 'n', 'ট': 't', 'ঠ': 't', 'ড': 'd', 'ঢ': 'd', 'ণ': 'n', 'ত': 't', 'থ': 't', 'দ': 'd', 'ধ': 'd', 'ন': 'n', 'প': 'p', 'ফ': 'p', 'ব': 'b', 'ভ': 'b', 'ম': 'm', 'য': 'j', 'র': 'r', 'ল': 'l', 'শ': 's', 'ষ': 's', 'স': 's', 'ড়': 'r', 'ঢ়': 'r', 'ৎ': 't' };
+  const sKey = (w) => { if (/^(md|মো|মোহাম্মদ|মুহাম্মদ|মোহাম্মাদ|mo?u?hamm?[ae]d)$/.test(w)) return 'md';
+    let r = '';
+    if (/[\u0980-\u09FF]/.test(w)) r = [...sNorm(w).replace(/\u09AF\u09BC/g, '').replace(/[\u09A1\u09A2]\u09BC/g, 'র').replace(/ক্ষ/g, 'খ').replace(/্য/g, '').replace(/্ব/g, '')].map((c) => BNC[c] || '').join('');
+    else r = w.replace(/([aeo])[wu](?![aeiou])/g, '$1').replace(/chh|ch/g, 'C').replace(/sh|ss/g, 's').replace(/ph|f/g, 'p').replace(/ng(?![aeiou])/g, 'n').replace(/x/g, 'k').replace(/[kq]/g, 'k').replace(/c/g, 'k').replace(/C/g, 'c').replace(/z/g, 'j').replace(/[vw]/g, 'b').replace(/[aeiouhy]/g, '').replace(/[^a-z]/g, '');
+    return r.replace(/(.)\1+/g, '$1'); };
+  const near1 = (a, b) => { if (Math.abs(a.length - b.length) > 1) return false; let i = 0; while (i < a.length && a[i] === b[i]) i++; return a.slice(i + 1) === b.slice(i + 1) || a.slice(i + 1) === b.slice(i) || a.slice(i) === b.slice(i + 1); };
+  const sTokens = (q) => { const raw = sNorm(q).split(' ').filter(Boolean), out = []; let dbl = 1;
+    raw.forEach((w) => { if (w === sNorm('ডাবল') || w === 'double') { dbl = 2; return; } const d = w in NUMN ? String(NUMN[w]) : /^\d+$/.test(w) ? w : null; if (d !== null) { out.push({ d: d.repeat(dbl) }); } else if (!SKIPN.has(w)) out.push({ w }); dbl = 1; });
+    const r = []; let run = []; const flush = () => { const j = run.map((x) => x.d).join(''); if (run.length > 1 && j.length >= 3) r.push({ d: j }); else r.push(...run); run = []; };
+    out.forEach((x) => { if (x.d !== undefined) run.push(x); else { flush(); r.push(x); } }); flush(); return r; };
+  // get(item) -> { text: names and words, nums: ids and mobiles, cls: class }. Every spoken word must fit; closest first.
+  function smartFind(list, q, get) {
+    const tk = sTokens(q); if (!tk.length) return sNorm(q) ? list.slice() : [];
+    const res = []; list.forEach((it) => { const g = get(it), ws = sNorm(g.text).split(' ').filter(Boolean), nums = (g.nums || []).map((x) => String(x || '').replace(/\D/g, '')).filter(Boolean); let score = 0;
+      for (const x of tk) { let best = 0;
+        if (x.d !== undefined) { if (x.d.length <= 2) { if (String(g.cls) === String(+x.d)) best = 3; else if (nums.some((n) => n.startsWith(x.d) || (n.length < 11 && +n.slice(-3) === +x.d))) best = 2; } else if (nums.some((n) => n.includes(x.d))) best = 4; else if (x.d.length === 3 && nums.some((n) => n.endsWith(x.d))) best = 4; }
+        else for (const q1 of [x.w, x.w.length > 4 ? x.w.replace(/(ের|কে)$/, '') : x.w]) { const k = sKey(q1); for (const w of ws) { const v = w === q1 ? 5 : w.startsWith(q1) ? 4 : q1.length > 1 && w.includes(q1) ? 3 : 0; if (v > best) best = v; if (best < 2 && k) { const z = sKey(w); if (z === k) best = 2; else if (k.length > 2 && (z.startsWith(k) || (k.length > 3 && near1(z, k)))) best = Math.max(best, 1); } } }
+        if (!best) return; score += best; }
+      res.push([score, it]); });
+    return res.sort((a, b) => b[0] - a[0]).map((x) => x[1]);
+  }
+  const ICO = { find: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>', x: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>', mic: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0013 0M12 18v3"/></svg>' };
+  const sBox = (id, ph, val) => `<div class="sbw" id="${id}w"><div class="sb"><span class="sb-i">${ICO.find}</span><input id="${id}" type="text" enterkeyhint="search" autocomplete="off" placeholder="${esc(ph)}" value="${esc(val)}"><span class="sb-wv" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><button type="button" class="sb-b sb-x" id="${id}x" aria-label="${esc(t('sbClear'))}" style="display:${val ? 'grid' : 'none'}">${ICO.x}</button><button type="button" class="sb-b sb-m" id="${id}m" aria-label="${esc(t('sbMic'))}">${ICO.mic}</button></div><div class="sb-s" id="${id}s" role="status"></div></div>`;
+  let sRec = null;
+  // onText(text) redraws the list; count(text) tells how many entries fit, used to choose between the heard versions
+  function wireBox(id, onText, count) {
+    const $ = (k) => document.getElementById(id + k), inp = $(''), box = $('w'), say = (m) => { const e = $('s'); if (e) e.textContent = m || ''; };
+    const put = (v) => { inp.value = v; $('x').style.display = v ? 'grid' : 'none'; onText(v); };
+    inp.oninput = () => { say(''); put(inp.value); };
+    const stop = () => { const r = sRec; sRec = null; if (r) { try { r.abort(); } catch (e) {} } if (box.classList) box.classList.remove('on'); inp.placeholder = ph; };
+    const ph = inp.placeholder;
+    $('x').onclick = () => { stop(); say(''); put(''); inp.focus(); };
+    $('m').onclick = () => {
+      if (sRec) { stop(); say(''); return; }
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR) { say(t('noVoice')); return; }
+      const r = new SR(); sRec = r; r.lang = lang === 'bn' ? 'bn-BD' : 'en-IN'; r.interimResults = true; r.maxAlternatives = 5; r.continuous = false;
+      let heard = false; say(''); inp.blur && inp.blur(); put(''); inp.placeholder = t('sbListen'); box.classList.add('on');
+      const live = () => sRec === r;
+      r.onresult = (ev) => { if (!live()) return; const a = ev.results[ev.results.length - 1], alts = Array.from(a).map((x) => x.transcript.trim()).filter(Boolean); if (!alts.length) return; heard = true;
+        if (!a.isFinal) { put(alts[0]); return; }
+        const pick = alts.find((x) => count(x) > 0) || alts[0]; stop(); put(pick); const n = count(pick); say(n ? t('sbFound').replace('{n}', num(n)) : t('sbNone').replace('{q}', pick)); };
+      r.onerror = (ev) => { if (!live()) return; stop(); say(t(ev.error === 'not-allowed' || ev.error === 'service-not-allowed' ? 'sbDenied' : ev.error === 'network' ? 'sbNet' : 'sbAgain')); };
+      r.onend = () => { if (!live()) return; stop(); if (!heard) say(t('sbAgain')); };
+      try { r.start(); } catch (e) { stop(); say(t('sbAgain')); }
+    };
+  }
+  window.addEventListener('hashchange', () => { if (sRec) { const r = sRec; sRec = null; try { r.abort(); } catch (e) {} } });
+  const pGet = (p) => ({ text: [p.full_name, p.subject, p.class_level && !/^\d+$/.test(p.class_level) ? clsName(p.class_level) : '', p.school].filter(Boolean).join(' '), nums: [p.student_code, p.phone, p.guardian_phone], cls: p.class_level });
+
   // ================= Fees =================
   const dhToday = () => new Date(Date.now() + 6 * 36e5).toISOString().slice(0, 10);
   const monName = (m) => new Intl.DateTimeFormat(lang === 'bn' ? 'bn-BD' : 'en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(m + 'T00:00:00Z'));
@@ -1329,7 +1385,7 @@
   }
   // ---- Teachers: account + card in one place ----
   function teachersTab(c) {
-    const { head, bar, isAdmin, people, faculty, batches, slots, searchBox, wireSearch, showX } = c;
+    const { head, bar, isAdmin, people, faculty, batches, slots, searchBox, wireSearch } = c;
     const accs = people.filter((p) => p.role === 'teacher'), fOf = (id) => faculty.find((f) => f.profile_id === id) || null;
     const all = [...accs.map((p) => ({ k: 'p' + p.id, p, f: fOf(p.id) })), ...faculty.filter((f) => !accs.some((p) => p.id === f.profile_id)).map((f) => ({ k: 'f' + f.id, p: null, f }))];
     const nm = (x) => (x.f || x.p).full_name || '', sub = (x) => (x.f || x.p).subject || '', pic = (x) => ({ full_name: nm(x), photo_url: (x.f && x.f.photo_url) || (x.p && x.p.photo_url) });
@@ -1368,9 +1424,10 @@
     }
     tcOne = null; facEdit = null;
     show(`<button class="btn" style="margin-bottom:12px" onclick="__tc('new','new')">＋ ${t('addFac')}</button>${searchBox}<div id="alist"></div>`);
-    wireSearch(() => { const q = adminQ.trim().toLowerCase();
-      const l = all.filter((z) => !q || [nm(z), sub(z), z.p && z.p.phone].some((v) => String(v || '').toLowerCase().includes(q))).sort((a, b) => ((b.p && !b.p.approved ? 1 : 0) - (a.p && !a.p.approved ? 1 : 0)) || nm(a).localeCompare(nm(b), 'bn'));
-      document.getElementById('alist').innerHTML = l.length ? `<div class="card" style="padding-top:4px">${l.map((z) => `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;gap:12px;cursor:pointer" onclick="__tc('one','${z.k}')">${avatar(pic(z), 46)}<div class="sp" style="min-width:0"><b>${esc(nm(z))}</b><div class="muted">${esc(sub(z))}</div>${pills(z) ? `<div style="margin-top:3px">${pills(z)}</div>` : ''}</div><span class="muted" style="font-size:20px">›</span></div>`).join('')}</div>` : `<div class="muted">${t('tcEmpty')}</div>`; showX(); });
+    const tGet = (z) => ({ text: [nm(z), z.p && z.p.full_name, sub(z)].filter(Boolean).join(' '), nums: [z.p && z.p.phone] });
+    wireSearch(() => { const q = adminQ.trim();
+      const l = q ? smartFind(all, q, tGet) : all.slice().sort((a, b) => ((b.p && !b.p.approved ? 1 : 0) - (a.p && !a.p.approved ? 1 : 0)) || nm(a).localeCompare(nm(b), 'bn'));
+      document.getElementById('alist').innerHTML = l.length ? `<div class="card" style="padding-top:4px">${l.map((z) => `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;gap:12px;cursor:pointer" onclick="__tc('one','${z.k}')">${avatar(pic(z), 46)}<div class="sp" style="min-width:0"><b>${esc(nm(z))}</b><div class="muted">${esc(sub(z))}</div>${pills(z) ? `<div style="margin-top:3px">${pills(z)}</div>` : ''}</div><span class="muted" style="font-size:20px">›</span></div>`).join('')}</div>` : `<div class="muted">${t(q ? 'noUsers' : 'tcEmpty')}</div>`; }, (q) => smartFind(all, q, tGet).length);
   }
   window.__o2 = (id) => { adminTab = 'batches'; bvOne = id; bvRt = false; batchEdit = null; window.scrollTo(0, 0); adminScreen(); };
 
@@ -1421,7 +1478,7 @@
 
   // ---- Students: class -> batch -> student ----
   function studentsTab(c) {
-    const { head, bar, isAdmin, people, byId, batches, slots, bm, enrolls, searchBox, wireSearch, showX } = c;
+    const { head, bar, isAdmin, people, byId, batches, slots, bm, enrolls, searchBox, wireSearch } = c;
     const studs = people.filter((p) => p.role === 'student');
     const inB = {}, anyB = new Set(); enrolls.forEach((e) => { if (e.status === 'approved') (inB[e.student_id] = inB[e.student_id] || []).push(e); if (e.status !== 'rejected') anyB.add(e.student_id); });
     const late = new Set((c.dues || []).filter(dLate).map((d) => d.student_id));
@@ -1432,7 +1489,7 @@
     const kName = (k) => (k === 'none' ? t('stNoB') : k === 'nocls' ? t('stNoCls') : lvlName(k));
     const bName = (b) => `${b.subject || b.name} · ${slotLines(slots, b)[0]}`;
     const sRow = (p) => `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;gap:12px;align-items:center;cursor:pointer" onclick="__st('one','${p.id}')">${avatar(p, 42)}<div class="sp" style="min-width:0"><b>${esc(p.full_name)}</b><div class="muted">${idTag(p.student_code, late.has(p.id))}</div></div>${p.suspended ? pill('p-bad', 'suPill') : ''}<span class="muted" style="font-size:20px">›</span></div>`;
-    const listHtml = (l) => (l.length ? `<div class="card" style="padding-top:4px">${l.slice().sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '', 'bn')).map(sRow).join('')}</div>` : `<div class="muted">${t('noUsers')}</div>`);
+    const listHtml = (l, ranked) => (l.length ? `<div class="card" style="padding-top:4px">${(ranked ? l : l.slice()).sort(ranked ? () => 0 : (a, b) => (a.full_name || '').localeCompare(b.full_name || '', 'bn')).map(sRow).join('')}</div>` : `<div class="muted">${t('noUsers')}</div>`);
     const show = (body) => { $app.innerHTML = head() + `<main>${bar}${body}</main>${tabs('admin')}`; };
     window.__st = async (act, v, el) => {
       let e = null;
@@ -1487,9 +1544,7 @@
       return `<div class="bvcr"><a onclick="__st('cls','')">${t('studentsTab')}</a> › <b>${kName(stCls)}</b></div>${bs.length ? `<div class="dayst">${chip('', t('pgAll') + ' · ' + num(of(stCls).length))}${bs.map((b) => chip(b.id, esc(bName(b)) + ' · ' + num(nIn(b)))).join('')}</div>` : ''}${listHtml(l)}`;
     };
     show(`<button class="btn" style="margin-bottom:12px" onclick="__st('new','1')">＋ ${t('adNew')}</button>${searchBox}<div id="alist"></div>`);
-    wireSearch(() => { const q = adminQ.trim().toLowerCase();
-      const hit = q ? studs.filter((x) => ['full_name', 'student_code', 'phone', 'guardian_phone'].some((f) => String(x[f] || '').toLowerCase().includes(q))) : null;
-      document.getElementById('alist').innerHTML = hit ? listHtml(hit.slice(0, 60)) : browse(); showX(); });
+    wireSearch(() => { document.getElementById('alist').innerHTML = adminQ.trim() ? listHtml(smartFind(studs, adminQ, pGet).slice(0, 60), true) : browse(); }, (q) => smartFind(studs, q, pGet).length);
   }
 
   async function adminScreen() {
@@ -1524,22 +1579,8 @@
     const enrInfo = (p) => p.role !== 'student' ? '' : enrolls.filter((e) => e.student_id === p.id && e.status === 'approved').map((e) => { const b = bm[e.batch_id]; const by = byId[e.approved_by]; return `<div class="muted">✓ ${esc(b ? (b.subject || b.name) : '')}${by ? ` · ${t('approvedBy')}: ${esc(by.full_name)}` : ''}</div>`; }).join('');
     const tabBtn = (k) => `<button ${adminTab === k ? 'data-on="1"' : ''} onclick="__admTab('${k}')" style="flex:none;border:0;border-radius:12px;padding:9px 12px;font:700 13px inherit;font-family:inherit;cursor:pointer;white-space:nowrap;${adminTab === k ? 'background:var(--blue);color:#fff' : 'background:transparent;color:var(--muted)'}">${t(tabLabel[k])}${(k === 'pending' && cnt) || (k === 'fees' && payN) ? ` <span style="background:#E5484D;color:#fff;border-radius:999px;padding:1px 6px;font-size:11px">${num(k === 'fees' ? payN : cnt)}</span>` : ''}</button>`;
     const bar = `<div id="abar" class="nosb" style="display:flex;gap:2px;background:var(--soft);border-radius:14px;padding:4px;margin-bottom:12px;overflow-x:auto">${tabsList.map(tabBtn).join('')}</div>`;
-    const searchBox = `<div style="display:flex;gap:6px;margin-bottom:12px"><div style="position:relative;flex:1"><input id="aq" placeholder="${esc(t('searchPh'))}" value="${esc(adminQ)}" style="padding-right:38px"><button id="ax" style="position:absolute;right:6px;top:8px;border:0;background:#E3E8F3;border-radius:50%;width:32px;height:32px;cursor:pointer;font-size:16px;display:${adminQ ? 'block' : 'none'}">×</button></div><button id="amic" style="flex:none;width:48px;height:48px;border:1px solid #CBD2E1;border-radius:12px;background:#fff;font-size:20px;cursor:pointer">🎤</button></div>`;
-    const wireSearch = (draw) => {
-      const aq = document.getElementById('aq');
-      aq.oninput = () => { adminQ = aq.value; draw(); };
-      document.getElementById('ax').onclick = () => { adminQ = ''; aq.value = ''; draw(); aq.focus(); };
-      document.getElementById('amic').onclick = () => {
-        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (!SR) { alert(t('noVoice')); return; }
-        const r = new SR(); r.lang = lang === 'bn' ? 'bn-BD' : 'en-US';
-        r.onresult = (ev) => { aq.value = ev.results[0][0].transcript; aq.oninput(); };
-        try { r.start(); } catch (e) {}
-      };
-      draw();
-    };
-    const match = (arr, fields) => { const q = adminQ.trim().toLowerCase(); return arr.filter((p) => !q || fields.some((f) => ((p[f]) || '').toLowerCase().includes(q))); };
-    const showX = () => { const x = document.getElementById('ax'); if (x) x.style.display = adminQ ? 'block' : 'none'; };
+    const searchBox = sBox('aq', t(adminTab === 'student' ? 'sbStu' : 'sbOth'), adminQ);
+    const wireSearch = (draw, count) => { wireBox('aq', (v) => { adminQ = v; draw(); }, count); draw(); };
 
     if (adminTab === 'pending') {
       const body = (isAdmin ? `<h3 style="margin:4px 0 8px">${t('teacherReq')}</h3>` + (pendT.length ? pendT.map((p) => row(p, btn('p-ok', 'apT', p.id, 'approve') + btn('p-bad', 'del', p.id, 'del'), ((f) => (f ? `<div class="muted">${esc([f.qualification, f.experience].filter(Boolean).join(' · '))}</div>` : ''))(faculty.find((f) => f.profile_id === p.id)))).join('') : `<div class="muted" style="margin-bottom:10px">${t('nothingPending')}</div>`) : '')
@@ -1549,11 +1590,11 @@
     } else if (['batches', 'routine', 'classes', 'chapters'].includes(adminTab)) {
       await officeTab({ head, bar, isAdmin, people, byId, batches, slots, bm, enrolls, csub });
     } else if (adminTab === 'student') {
-      studentsTab({ head, bar, isAdmin, people, byId, batches, slots, bm, enrolls, searchBox, wireSearch, showX, dues: duq.data || [] });
+      studentsTab({ head, bar, isAdmin, people, byId, batches, slots, bm, enrolls, searchBox, wireSearch, dues: duq.data || [] });
     } else if (adminTab === 'fees') {
       await feesTab({ head, bar, isAdmin, byId, batches, slots, bm });
     } else if (adminTab === 'teacher') {
-      teachersTab({ head, bar, isAdmin, people, faculty, batches, slots, searchBox, wireSearch, showX });
+      teachersTab({ head, bar, isAdmin, people, faculty, batches, slots, searchBox, wireSearch });
     } else {
       $app.innerHTML = head() + `<main>${bar}${searchBox}<div id="alist"></div>${adminTab === 'assistant' && isAdmin ? `<button class="btn" id="asb">＋ ${t('asAdd')}</button><div id="asr"></div>` : ''}</main>${tabs('admin')}`;
       const asb = document.getElementById('asb');
@@ -1562,7 +1603,7 @@
         el.innerHTML = `<div class="card" style="margin-top:12px"><b>${t('asPick')}</b>${l.length ? l.map((p) => `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;margin-top:8px;gap:12px;cursor:pointer" onclick="__adm('mkA','${p.id}')">${avatar(p, 44)}<div class="sp" style="min-width:0"><b>${esc(p.full_name)}</b><div class="muted">${esc([p.subject, p.phone].filter(Boolean).join(' · '))}</div></div>${p.approved ? '' : pill('p-warn', 'tcWait')}<span class="muted" style="font-size:20px">›</span></div>`).join('') : `<div class="muted" style="margin-top:8px">${t('asNone')}</div>`}</div>`;
         el.scrollIntoView && el.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
       wireSearch(() => {
-        const list = match(people.filter((p) => p.role === adminTab), ['full_name', 'student_code', 'phone', 'subject']);
+        const of = people.filter((p) => p.role === adminTab), list = adminQ.trim() ? smartFind(of, adminQ, pGet) : of;
         document.getElementById('alist').innerHTML = list.length ? list.map((p) => {
           let acts = '';
           if (isAdmin) {
@@ -1571,8 +1612,7 @@
           }
           return row(p, acts, (p.suspended ? pill('p-bad', 'suPill') : '') + enrInfo(p));
         }).join('') : `<div class="muted">${t('noUsers')}</div>`;
-        showX();
-      });
+      }, (q) => smartFind(people.filter((p) => p.role === adminTab), q, pGet).length);
     }
     window.__admTab = (k) => { adminTab = k; adminQ = ''; facEdit = null; tcOne = null; batchEdit = null; slotEdit = null; bvOne = null; bvRt = false; chClass = null; chSubj = null; stCls = null; stBatch = null; stOne = null; stNew = false; feMon = null; feCls = null; feB = null; feAll = false; dayOff = 0; gridCls = ''; gridTeacher = ''; adminScreen(); };
     window.__adm = async (act, id) => {
