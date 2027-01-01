@@ -605,7 +605,7 @@
         <div style="margin-top:4px">${can ? pill('p-bad', 'cancelledW') : ''}${!cl.slot_id ? ' ' + pill('p-warn', 'extraCls') : ''}${x.need_sub ? ' ' + pill('p-warn', 'needSub') : ''}${tc && x.sub_confirmed === false ? ' ' + pill('p-warn', 'subUnconfirmed') : ''}</div>
         ${x.need_sub && x.leave_reason ? `<div class="muted">${t('leaveWhy')}: ${esc(x.leave_reason)}</div>` : ''}</div><span class="muted" style="font-size:20px">›</span></div>
         ${can ? '' : `<select class="${x.teacher_id ? '' : 'btx'}" style="margin-top:10px" onclick="event.stopPropagation()" onchange="__dt('${cl.id}',this)">${teacherOpts(people, byId, b, x.teacher_id)}</select>`}
-        <div style="display:flex;gap:8px;margin-top:10px">${can ? b2('p-blue', 'rx', cl.id, 'restore') : `<a class="pill p-ok" style="text-decoration:none" onclick="event.stopPropagation()" href="#/live/${cl.id}">${t('lvOpen')}</a>` + b2('p-bad', 'cx', cl.id, 'cancelClass')}</div></div>`; }).join('');
+        <div style="display:flex;gap:8px;margin-top:10px">${can ? b2('p-blue', 'rx', cl.id, 'restore') : `<a class="pill p-ok" style="text-decoration:none" onclick="event.stopPropagation()" href="#/live/${cl.id}">${t('lvOpen')}</a><a class="pill p-blue" style="text-decoration:none" onclick="event.stopPropagation()" target="_blank" href="board.html?c=${cl.id}">${t('bdOpen')}</a>` + b2('p-bad', 'cx', cl.id, 'cancelClass')}</div></div>`; }).join('');
     window.__dt = async (id, sel) => { sel.disabled = true; const y = window.scrollY; await pickClassTeacher(cls.find((x) => x.id === id), sm[id], sel.value || null); const x = document.getElementById('dayst'), l = x ? x.scrollLeft : 0; await dayTab(c); if (document.getElementById('dayst')) document.getElementById('dayst').scrollLeft = l; window.scrollTo(0, y); };
     const el = document.getElementById('dayl'); if (el) el.innerHTML = error ? esc(error.message) : list || `<div class="muted" style="margin-bottom:12px">${t('dNone')}</div>`;
   }
@@ -621,11 +621,12 @@
         <button class="btn" style="margin-top:10px" onclick="__ch('add')">${t('chapAddBtn')}</button></div>`;
   }
   const chSort = (a) => (a || []).slice().sort((x, y) => (x.position || 0) - (y.position || 0) || chKey(x) - chKey(y));
+  const boardLink = () => `<a href="board.html" target="_blank" class="card" style="display:block;text-decoration:none;color:var(--blue);font-weight:700;margin-bottom:10px">✎ ${t('bdPrep')} ›</a>`;
   async function chaptersTab(c) {
     const { head, bar, batches, csub } = c;
     chReload = () => adminScreen();
     const crumb = chClass ? `<div class="bvcr"><a onclick="__ch('cls','')">${t('tabChapters')}</a> › ${chSubj ? `<a onclick="__ch('cls','${chClass}')">${lvlName(chClass)}</a> › <b>${esc(chSubj)}</b>` : `<b>${lvlName(chClass)}</b>`}</div>` : `<div class="muted" style="margin-bottom:12px">${t('ixIntro')}</div>`;
-    const show = (body) => { $app.innerHTML = head() + `<main>${bar}${crumb}${body}</main>${tabs('admin')}`; };
+    const show = (body) => { $app.innerHTML = head() + `<main>${bar}${boardLink()}${crumb}${body}</main>${tabs('admin')}`; };
     const subsOf = (k) => [...new Set([...csub.filter((x) => x.class_level === k).map((x) => x.subject), ...batches.filter((b) => (b.class_level || 'common') === k && b.subject).map((b) => b.subject)])];
     if (!chClass) return show(`<div class="bvg">${[...ADM_KEYS, 'common'].map((k) => `<div class="bvt" onclick="__ch('cls','${k}')"><div class="bvn">${/^\d+$/.test(k) ? num(k) : lvlName(k)}</div><div class="muted">${num(subsOf(k).length)} ${t('ixSub')}</div></div>`).join('')}</div>`);
     show(t('loading'));
@@ -785,9 +786,9 @@
     const sm = Object.fromEntries((cs || []).map((x) => [x.class_id, x]));
     const list = (cls || []).map((cl) => { const s = sm[cl.id]; const cancelled = cl.status === 'cancelled';
       return `<div class="card"><b>${esc(cl.title)}</b> ${cancelled ? pill('p-bad', 'cancelledW') : ''}${s.need_sub ? ' ' + pill('p-warn', 'needSub') : ''}<div class="muted">${fmt(cl.starts_at)}</div>
-        <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${!cancelled ? `<a class="pill p-ok" style="text-decoration:none" href="#/live/${cl.id}">${t('lvOpen')}</a>` : ''}${cl.meet_url && !cancelled ? `<a class="pill p-blue" style="text-decoration:none" href="${esc(cl.meet_url)}" target="_blank" rel="noopener">${t('join')}</a>` : ''}
+        <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${!cancelled ? `<a class="pill p-ok" style="text-decoration:none" href="#/live/${cl.id}">${t('lvOpen')}</a><a class="pill p-blue" style="text-decoration:none" href="board.html?c=${cl.id}" target="_blank">${t('bdOpen')}</a>` : ''}${cl.meet_url && !cancelled ? `<a class="pill p-blue" style="text-decoration:none" href="${esc(cl.meet_url)}" target="_blank" rel="noopener">${t('join')}</a>` : ''}
         ${!s.sub_confirmed ? `<button class="pill p-ok" style="border:0;cursor:pointer;font-family:inherit" onclick="__t('take','${cl.id}')">${t('takeIt')}</button>` : (!s.need_sub && !cancelled ? `<button class="pill p-warn" style="border:0;cursor:pointer;font-family:inherit" onclick="__t('leave','${cl.id}')">${t('cantTake')}</button>` : '')}</div></div>`; }).join('');
-    $app.innerHTML = top(t('mineT'), me.full_name, null, avatar(me, 44, true)) + `<main><a href="#/extra" class="card" style="display:block;text-decoration:none;color:var(--blue);font-weight:700;margin-bottom:10px">＋ ${t('extraT')} ›</a><a href="#/index" class="card" style="display:block;text-decoration:none;color:var(--blue);font-weight:700;margin-bottom:10px">☰ ${t('ixMine')} ›</a><a href="#/card" class="card" style="display:block;text-decoration:none;color:var(--blue);font-weight:700;margin-bottom:10px">${t('tcMine')} ›</a>${list || `<div class="card muted">${t('noMine')}</div>`}</main>${tabs('mine')}`;
+    $app.innerHTML = top(t('mineT'), me.full_name, null, avatar(me, 44, true)) + `<main><a href="board.html" target="_blank" class="card" style="display:block;text-decoration:none;color:var(--blue);font-weight:700;margin-bottom:10px">✎ ${t('bdPrep')} ›</a><a href="#/extra" class="card" style="display:block;text-decoration:none;color:var(--blue);font-weight:700;margin-bottom:10px">＋ ${t('extraT')} ›</a><a href="#/index" class="card" style="display:block;text-decoration:none;color:var(--blue);font-weight:700;margin-bottom:10px">☰ ${t('ixMine')} ›</a><a href="#/card" class="card" style="display:block;text-decoration:none;color:var(--blue);font-weight:700;margin-bottom:10px">${t('tcMine')} ›</a>${list || `<div class="card muted">${t('noMine')}</div>`}</main>${tabs('mine')}`;
     const avin = document.getElementById('avin');
     if (avin) avin.onchange = async () => { if (!avin.files[0]) return; const ok = await uploadAvatar(me.id, avin.files[0]); if (ok) { await boot(); mineScreen(); } else alert(t('err')); };
     window.__t = async (act, id) => {
@@ -856,7 +857,7 @@
         <input id="lvtp" list="lvtl" value="${esc(liveTopic)}" oninput="__lvt(this.value)" placeholder="${t('topicPh')}" style="margin:6px 0 8px;background:#303134;color:#E8EAED;border:1px solid #5F6368;height:44px"><datalist id="lvtl">${topicList.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
         <div class="lv-row"><button class="lv-b big" style="--c:#34A853" onclick="__lv('rec','${sel.id}','full')">✅ ${t('lvFull')}</button><button class="lv-b big" style="--c:#FBBC04" onclick="__lv('rec','${sel.id}','half')">◐ ৫০%</button><button class="lv-b big" style="--c:#EA4335" onclick="__lv('rec','${sel.id}','none')">❌ ${t('lvNone')}</button></div>
         ${mineSel.length ? `<div class="row" style="margin-top:10px;align-items:center"><div class="sp" style="font-size:18px">${mineSel.map(ico).join(' ')}</div><button class="lv-b" style="flex:none;padding:0 16px" onclick="__lv('undo','${sel.id}')">↩ ${t('lvUndo')}</button></div>` : ''}</div>` : '';
-      $app.innerHTML = `<div class="lv"><div class="lv-bar"><a href="#/${back}" class="lv-back">‹ ${t('back')}</a><div class="sp" style="min-width:0"><div class="lv-t">${esc(cl.title)}</div><div class="lv-s">${fmt(cl.starts_at)}${b ? ' · ' + esc(b.name) : ''}</div></div>${cl.meet_url ? `<a class="lv-meet" href="${esc(cl.meet_url)}" target="_blank" rel="noopener">📹 ${t('lvMeet')}</a>` : ''}</div>
+      $app.innerHTML = `<div class="lv"><div class="lv-bar"><a href="#/${back}" class="lv-back">‹ ${t('back')}</a><div class="sp" style="min-width:0"><div class="lv-t">${esc(cl.title)}</div><div class="lv-s">${fmt(cl.starts_at)}${b ? ' · ' + esc(b.name) : ''}</div></div><a class="lv-meet" style="background:#E8EAED;color:#202124" href="board.html?c=${cl.id}" target="_blank">${t('bdOpen')}</a>${cl.meet_url ? `<a class="lv-meet" href="${esc(cl.meet_url)}" target="_blank" rel="noopener">📹 ${t('lvMeet')}</a>` : ''}</div>
         <div class="lv-chap"><div class="lv-h" style="margin:0 0 6px">${t('dyT')}${log ? ` <span style="color:#34A853">✓ ${t('dySaved')}</span>` : ''}</div><select id="lvch" onchange="__lv('day',this.value)">${chOpts(dayChap)}<option value="+new">＋ ${t('ixNew')}</option></select>
           <input id="dytp" value="${esc(dayTopic)}" onchange="__lv('dayT',this.value)" placeholder="${esc(t('dyPh'))}" style="margin-top:8px;background:#303134;color:#E8EAED;border:1px solid #5F6368;height:44px">${log ? '' : `<button class="lv-b" style="--c:#8AB4F8;margin-top:8px;width:100%" onclick="__lv('daySave')">${t('fSave')}</button>`}</div>
         ${studs.length ? `<div class="lv-grid">${tiles}</div>` : `<div style="padding:24px;color:#9AA0A6">${t('lvNoStud')}</div>`}
@@ -1689,13 +1690,14 @@
     return l.length ? `<div class="card" style="margin-top:10px"><b>${t('dyList')}</b>${l.map((x) => `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;margin-top:8px;align-items:flex-start"><div class="muted" style="width:76px;flex:none">${dm(x.taught_at)}</div><div class="sp"><b>${esc(x.chapters ? x.chapters.name : x.topic)}</b>${x.chapters && x.topic ? `<div class="muted">${esc(x.topic)}</div>` : ''}</div></div>`).join('')}</div>` : '';
   }
 
+  window.__note = async (p) => { const w = window.open('', '_blank'); const { data, error } = await sb.storage.from('boards').createSignedUrl(p, 3600); if (error || !data) { if (w) w.close(); alert(t('err')); return; } if (w) w.location = data.signedUrl; else location.href = data.signedUrl; };
   async function batchPage(id) {
     $app.innerHTML = top('', '', 'batches') + `<main>${t('loading')}</main>${tabs('batches')}`;
     const nowIso = new Date().toISOString();
     const [bq, sch, up, past, hw] = await Promise.all([
       sb.from('batches').select('*').eq('id', id).maybeSingle(), sb.rpc('batch_schedule'),
       sb.from('classes').select('*').eq('batch_id', id).gte('starts_at', new Date(Date.now() - 36e5).toISOString()).lte('starts_at', new Date(Date.now() + 7 * 864e5).toISOString()).order('starts_at'),
-      sb.from('classes').select('*').eq('batch_id', id).lt('starts_at', nowIso).not('record_url', 'is', null).order('starts_at', { ascending: false }).limit(10),
+      sb.from('classes').select('*').eq('batch_id', id).lt('starts_at', nowIso).or('record_url.not.is.null,note_path.not.is.null').order('starts_at', { ascending: false }).limit(10),
       sb.from('homeworks').select('*').eq('batch_id', id).order('due_at', { ascending: false }).limit(5)]);
     const b = bq.data; if (!b) { location.hash = '#/batches'; return; }
     const rows = ((sch && sch.data) || []).filter((r) => r.batch_id === id);
@@ -1711,7 +1713,7 @@
       ${rows.length ? `<div class="card" style="margin-top:10px"><div class="muted" style="font-weight:700">${t('weekSched')}</div>${schedOf(rows).map((r) => `<div class="row" style="margin-top:6px"><div class="sp">${dayName(r.day)}</div><b>${fmtT(r.start_time)}</b></div>`).join('')}</div>` : ''}
       ${taught}
       ${(hw.data || []).length ? `<h3 style="margin:16px 0 8px">${t('batchHw')}</h3>${hw.data.map((h) => `<a href="#/submit/${h.id}" class="card row" style="text-decoration:none;color:inherit;margin-bottom:8px"><div class="sp"><b>${esc(h.title)}</b><div class="muted">${fmt(h.due_at)}</div></div><span class="muted">›</span></a>`).join('')}` : ''}
-      ${(past.data || []).length ? `<h3 style="margin:16px 0 8px">${t('recordings')}</h3>${past.data.map((c) => `<div class="card row" style="margin-bottom:8px"><div class="sp"><b>${esc(c.title)}</b><div class="muted">${dayT(c.starts_at)}</div></div><a class="pill p-ok" style="text-decoration:none" href="${esc(c.record_url)}" target="_blank" rel="noopener">${t('watchRec')}</a></div>`).join('')}` : ''}
+      ${(past.data || []).length ? `<h3 style="margin:16px 0 8px">${t('recordings')}</h3>${past.data.map((c) => `<div class="card row" style="margin-bottom:8px"><div class="sp"><b>${esc(c.title)}</b><div class="muted">${dayT(c.starts_at)}</div></div><div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">${c.note_path ? `<button class="pill p-blue" style="border:0;cursor:pointer;font-family:inherit" onclick="__note('${esc(c.note_path)}')">${t('bdNote')}</button>` : ''}${c.record_url ? `<a class="pill p-ok" style="text-decoration:none" href="${esc(c.record_url)}" target="_blank" rel="noopener">${t('watchRec')}</a>` : ''}</div></div>`).join('')}` : ''}
     </main>${tabs('batches')}`;
   }
 
