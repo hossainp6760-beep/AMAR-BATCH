@@ -588,7 +588,7 @@
     const dayAt = (n) => { const d = new Date(d0); d.setDate(d.getDate() + n); return d; };
     const chips = Array.from({ length: 14 }, (_, n) => { const d = dayAt(n);
       return `<button class="dayc ${dayOff === n ? 'on' : ''}" onclick="__day(${n})"><span>${n === 0 ? t('dToday') : dayName(d.getDay())}</span><b>${num(d.getDate())}</b></button>`; }).join('');
-    window.__day = (n) => { dayOff = n; const x = document.getElementById('dayst'); const sl = x ? x.scrollLeft : 0; dayTab(c).then(() => { const y = document.getElementById('dayst'); if (y) y.scrollLeft = sl; }); };
+    window.__day = (n) => { dayOff = n; dayTab(c); };
     window.__df = (k, v) => { if (k === 'c') gridCls = v; else gridTeacher = v; window.__day(dayOff); };
     const shell = (body) => head() + `<main>${bar}<div class="dayst" id="dayst">${chips}</div>
       <div style="display:flex;gap:6px;margin-bottom:12px"><select onchange="__df('c',this.value)"><option value="">${t('allClasses')}</option>${[...ADM_KEYS, 'common'].map((k) => `<option value="${k}" ${gridCls === k ? 'selected' : ''}>${k === 'common' ? t('commonCourse') : clsName(k)}</option>`).join('')}</select>${teachers.length ? `<select onchange="__df('t',this.value)"><option value="">${t('allTeachers')}</option>${teachers.map((p) => `<option value="${p.id}" ${gridTeacher === p.id ? 'selected' : ''}>${esc(p.full_name)}</option>`).join('')}</select>` : ''}</div>
@@ -1338,6 +1338,7 @@
       : `<div class="muted" style="margin-top:6px">✓ ${t('feNone')}</div>`}<div id="sfh"></div></div>`;
   }
   let adminTab = 'pending', adminQ = '', facEdit = null, tcOne = null, stCls = null, stBatch = null, stOne = null;
+  let abC = { cnt: 0, pay: 0, par: false };
   // the server returns at most 1000 rows per call, so read page by page
   async function fetchAll(mk) {
     const data = [];
@@ -1553,7 +1554,11 @@
   async function adminScreen() {
     const isAdmin = me.role === 'admin';
     const head = () => top(t('adminT'), me.full_name, null, avatar(me, 44));
-    $app.innerHTML = head() + `<main>${t('loading')}</main>${tabs('admin')}`;
+    // the tab bar is drawn at once with the last known counts, so it never disappears while data loads
+    const tabLabel = { pending: 'pendTab', student: 'studentsTab', fees: 'feTab', teacher: 'tcTab', parent: 'parentsTab', assistant: 'tabAssist', batches: 'tabBatches', routine: 'tabRoutine', classes: 'tabClasses', chapters: 'tabChapters' };
+    const tabBar = () => { const l = (isAdmin ? ['pending', 'batches', 'routine', 'chapters', 'student', 'fees', 'teacher', 'parent', 'assistant'] : ['pending', 'batches', 'routine', 'chapters', 'student', 'fees', 'teacher']).filter((k) => k !== 'parent' || abC.par);
+      return `<div id="abar" class="nosb" data-tab="${adminTab}">${l.map((k) => { const n = k === 'pending' ? abC.cnt : k === 'fees' ? abC.pay : 0; return `<button ${adminTab === k ? 'data-on="1" aria-current="page"' : ''} onclick="__admTab('${k}')">${t(tabLabel[k])}${n ? ` <i>${num(n)}</i>` : ''}</button>`; }).join('')}</div>`; };
+    $app.innerHTML = head() + `<main>${tabBar()}${t('loading')}</main>${tabs('admin')}`;
     const [pr, enAll, bt, fc, sl, csr, pyq, duq] = await Promise.all([
       fetchAll(() => sb.from('profiles').select('*').order('created_at', { ascending: false }).order('id')),
       fetchAll(() => sb.from('enrollments').select('*').order('id')),
@@ -1572,16 +1577,13 @@
     const pendE = enrolls.filter((e) => e.status === 'pending' && byId[e.student_id]);
     const bq = isAdmin ? batches.filter((b) => b.status === 'pending' || (b.status === 'active' && b.pending)).length + slots.filter((s) => (!s.approved && !(bm[s.batch_id] && bm[s.batch_id].status === 'pending')) || (s.approved && s.pending)).length : 0;
     const cnt = pendT.length + pendE.length + bq;
-    const tabsList = isAdmin ? ['pending', 'batches', 'routine', 'chapters', 'student', 'fees', 'teacher', 'parent', 'assistant'] : ['pending', 'batches', 'routine', 'chapters', 'student', 'fees', 'teacher'];
-    if (!people.some((p) => p.role === 'parent')) { const i = tabsList.indexOf('parent'); if (i >= 0) tabsList.splice(i, 1); }
-    const tabLabel = { pending: 'pendTab', student: 'studentsTab', fees: 'feTab', teacher: 'tcTab', parent: 'parentsTab', assistant: 'tabAssist', batches: 'tabBatches', routine: 'tabRoutine', classes: 'tabClasses', chapters: 'tabChapters' };
     const clsTxt = (p) => (p.class_level ? (p.class_level === 'admission' ? t('admissionOpt') : t('classWord') + ' ' + num(p.class_level)) : '');
     const clsKey = (c) => (c === 'admission' ? t('admissionOpt') : num(c));
     const btn = (cls, act, id, label) => `<button class="pill ${cls}" style="border:0;cursor:pointer;font-family:inherit;margin:2px 0 2px 6px" onclick="__adm('${act}','${id}')">${t(label)}</button>`;
     const row = (p, actions, extra) => `<div class="card" style="display:flex;gap:12px;align-items:center">${avatar(p, 44)}<div class="sp" style="min-width:0"><b>${esc(p.full_name)}</b><div class="muted">${esc([p.student_code, p.role === 'teacher' ? p.subject : clsTxt(p), p.phone].filter(Boolean).join(' · '))}</div>${extra || ''}${p.role === 'parent' && p.parent_of && byId[p.parent_of] ? `<div class="muted">${t('childOf')}: ${esc(byId[p.parent_of].full_name)} (${esc(byId[p.parent_of].student_code || '')})</div>` : ''}</div><div style="flex:none;display:flex;flex-wrap:wrap;justify-content:flex-end;max-width:46%">${actions || ''}</div></div>`;
     const enrInfo = (p) => p.role !== 'student' ? '' : enrolls.filter((e) => e.student_id === p.id && e.status === 'approved').map((e) => { const b = bm[e.batch_id]; const by = byId[e.approved_by]; return `<div class="muted">✓ ${esc(b ? (b.subject || b.name) : '')}${by ? ` · ${t('approvedBy')}: ${esc(by.full_name)}` : ''}</div>`; }).join('');
-    const tabBtn = (k) => `<button ${adminTab === k ? 'data-on="1"' : ''} onclick="__admTab('${k}')" style="flex:none;border:0;border-radius:12px;padding:9px 12px;font:700 13px inherit;font-family:inherit;cursor:pointer;white-space:nowrap;${adminTab === k ? 'background:var(--blue);color:#fff' : 'background:transparent;color:var(--muted)'}">${t(tabLabel[k])}${(k === 'pending' && cnt) || (k === 'fees' && payN) ? ` <span style="background:#E5484D;color:#fff;border-radius:999px;padding:1px 6px;font-size:11px">${num(k === 'fees' ? payN : cnt)}</span>` : ''}</button>`;
-    const bar = `<div id="abar" class="nosb" style="display:flex;gap:2px;background:var(--soft);border-radius:14px;padding:4px;margin-bottom:12px;overflow-x:auto">${tabsList.map(tabBtn).join('')}</div>`;
+    abC = { cnt, pay: payN, par: people.some((p) => p.role === 'parent') };
+    const bar = tabBar();
     const searchBox = sBox('aq', t(adminTab === 'student' ? 'sbStu' : 'sbOth'), adminQ);
     const wireSearch = (draw, count) => { wireBox('aq', (v) => { adminQ = v; draw(); }, count); draw(); };
 
@@ -1889,10 +1891,17 @@
   window.addEventListener('hashchange', render);
   window.addEventListener('storage', (e) => { if (e.key === 'amb_lang' && (e.newValue === 'bn' || e.newValue === 'en')) { lang = e.newValue; render(); } });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-  // keep the chosen admin tab in view after every redraw
-  if (typeof MutationObserver !== 'undefined') new MutationObserver(() => {
-    const b = document.getElementById('abar'), on = b && b.querySelector('[data-on]'); if (!on || b.dataset.done) return; b.dataset.done = '1';
-    const r = b.getBoundingClientRect(), o = on.getBoundingClientRect(); b.scrollLeft += o.left - r.left - (r.width - o.width) / 2;
-  }).observe($app, { childList: true });
+  // admin tab bar: stays where the finger left it; moves only when a hidden tab is chosen
+  let abX = 0, abT = '';
+  let dsX = 0; const abWire = () => {
+    const ds = document.getElementById('dayst'); if (ds && !ds.dataset.done) { ds.dataset.done = '1'; ds.scrollLeft = dsX; ds.addEventListener('scroll', () => { if (ds.isConnected) dsX = ds.scrollLeft; }, { passive: true }); }
+    const b = document.getElementById('abar'); if (!b || b.dataset.done) return; b.dataset.done = '1'; b.scrollLeft = abX;
+    const edge = () => { b.classList.toggle('ml', b.scrollLeft > 4); b.classList.toggle('mr', b.scrollLeft + b.clientWidth < b.scrollWidth - 4); };
+    b.addEventListener('scroll', () => { if (b.isConnected) { abX = b.scrollLeft; edge(); } }, { passive: true }); edge();
+    const on = b.querySelector('[data-on]'); if (!on || abT === b.dataset.tab) return; const first = !abT; abT = b.dataset.tab;
+    const r = b.getBoundingClientRect(), o = on.getBoundingClientRect(), pad = 44; let d = 0; if (o.left < r.left + pad) d = o.left - r.left - pad; else if (o.right > r.right - pad) d = o.right - r.right + pad;
+    if (d) { abX = Math.max(0, Math.min(b.scrollWidth - b.clientWidth, b.scrollLeft + d)); b.scrollTo({ left: abX, behavior: first ? 'auto' : 'smooth' }); }
+  };
+  if (typeof MutationObserver !== 'undefined') new MutationObserver(abWire).observe($app, { childList: true });
   boot().then(render);
 })();
