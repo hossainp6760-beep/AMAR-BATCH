@@ -167,26 +167,32 @@
     const closed = new Date(h.due_at) < new Date();
     const paint = () => {
       $app.innerHTML = top(t('submit'), h.title, 'hw') + `<main>
-        <div class="card"><b>${esc(h.title)}</b><div class="muted">${esc(h.subject || '')} · ${t('due')}: ${fmt(h.due_at)}</div>${h.question_url ? `<div style="margin-top:8px"><a href="${esc(h.question_url)}" target="_blank" rel="noopener">PDF</a></div>` : ''}</div>
+        <div class="card"><b>${esc(h.title)}</b><div class="muted">${esc(h.subject || '')} · ${t('due')}: ${fmt(h.due_at)}${h.max_marks ? ` · ${t('hsMax')}: ${num(h.max_marks)}` : ''}</div></div>${qCard(h, 1)}
         ${ex ? `<div class="card">${statusPill(ex, h.due_at)}</div>` : ''}
-        <div class="card"><div class="muted" style="margin-bottom:10px">${t('tip')}</div><h3>${t('pages')} (${num(drafts.length)})</h3>
+        <div class="card"><div class="muted" style="margin-bottom:10px">${(h.questions || []).length ? `<b style="color:var(--ink)">${t('hqWriteNo')}</b><br>` : ''}${t('tip')}</div><h3>${t('pages')} (${num(drafts.length)})</h3>
           <div class="thumbs">${drafts.map((d, i) => `<div style="background-image:url(${d.url})"><button onclick="__rm(${i})" aria-label="${t('remove')}">×</button></div>`).join('')}</div>
-          <div style="height:10px"></div><input id="file" type="file" accept="image/*" multiple capture="environment" style="display:none">
-          <button class="btn ghost" onclick="document.getElementById('file').click()" ${closed ? 'disabled' : ''}>${t('takePhoto')}</button></div>
+          <div style="height:10px"></div><input id="file" type="file" accept="image/*" capture="environment" style="display:none"><input id="fileg" type="file" accept="image/*,application/pdf,.pdf" multiple style="display:none">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn ghost" onclick="document.getElementById('file').click()" ${closed ? 'disabled' : ''}>${t('hqCam')}</button><button class="btn ghost" onclick="document.getElementById('fileg').click()" ${closed ? 'disabled' : ''}>${t('hqGal')}</button></div><div class="muted" style="margin-top:8px">${t('suMany')}</div></div>
         <div class="err" id="err"></div><button class="btn" id="send" ${closed ? 'disabled' : ''}>${t('send')}</button></main>`;
-      document.getElementById('file').onchange = async (e) => {
-        for (const f of e.target.files) { const b = await shrink(f); drafts.push({ blob: b, url: URL.createObjectURL(b) }); } paint(); };
+      qPics(h);
+      const take = async (e) => {
+        const fs = [...e.target.files]; e.target.value = ''; const er = document.getElementById('err'), sb2 = document.getElementById('send'); sb2.disabled = true; let bad = 0;
+        const add = async (b) => { if (drafts.length >= 120) return; drafts.push({ blob: b, url: URL.createObjectURL(await shrink(b, 240)) }); };
+        for (let i = 0; i < fs.length; i++) { er.textContent = `${t('suPrep')} ${num(i + 1)}/${num(fs.length)}`; try { if (fs[i].type === 'application/pdf' || /\.pdf$/i.test(fs[i].name)) await hqPdf(fs[i], (a, n) => { er.textContent = `PDF ${num(a)}/${num(n)}`; }, add, 120 - drafts.length); else await add(await shrink(fs[i], h.kind === 'exam' ? 1600 : 1400)); } catch (x) { bad++; } }
+        const y = window.scrollY; paint(); window.scrollTo(0, y); if (bad) document.getElementById('err').textContent = t('hqBad'); else if (drafts.length >= 120) document.getElementById('err').textContent = t('suMax'); };
+      document.getElementById('file').onchange = take; document.getElementById('fileg').onchange = take;
       document.getElementById('send').onclick = async () => {
-        const err = document.getElementById('err'); if (!drafts.length) { err.textContent = t('needPhoto'); return; }
-        const btn = document.getElementById('send'); btn.disabled = true; btn.textContent = t('sending');
+        const err = document.getElementById('err'); if (!drafts.length) { err.textContent = t('needPhoto'); return; } err.textContent = '';
+        const btn = document.getElementById('send'); btn.disabled = true; document.querySelectorAll('.thumbs button').forEach((b) => { b.style.display = 'none'; });
+        // four at a time, each tried three times; pages already sent are not sent again
+        const all = drafts.slice(), stamp = Date.now(); let done = all.filter((d) => d.path).length, next = 0, fail = null; const show = () => { btn.textContent = `${t('sending')} ${num(done)}/${num(all.length)}`; }; show();
+        const work = async () => { while (next < all.length && !fail) { const i = next++, d = all[i]; if (d.path) continue; const p = `${me.id}/${id}/${stamp}_${String(i).padStart(3, '0')}.jpg`; let e = null; for (let k = 0; k < 3; k++) { try { e = (await sb.storage.from('scripts').upload(p, d.blob, { contentType: 'image/jpeg', upsert: false })).error; } catch (x) { e = x; } if (!e || /exist/i.test(e.message || '')) { e = null; break; } await new Promise((ok) => setTimeout(ok, 900 * (k + 1))); } if (e) { fail = e; return; } d.path = p; done++; show(); } };
         try {
-          const paths = [];
-          for (let i = 0; i < drafts.length; i++) { const p = `${me.id}/${id}/${Date.now()}_${i}.jpg`;
-            const { error } = await sb.storage.from('scripts').upload(p, drafts[i].blob, { contentType: 'image/jpeg' }); if (error) throw error; paths.push(p); }
-          const { error } = await sb.from('submissions').upsert({ homework_id: id, student_id: me.id, pages: paths, status: 'submitted' }, { onConflict: 'homework_id,student_id' });
+          await Promise.all([work(), work(), work(), work()]); if (fail) throw fail;
+          const { error } = await sb.from('submissions').upsert({ homework_id: id, student_id: me.id, pages: all.map((d) => d.path), status: 'submitted' }, { onConflict: 'homework_id,student_id' });
           if (error) throw error;
           location.hash = '#/hw';
-        } catch (e) { err.textContent = t('err'); btn.disabled = false; btn.textContent = t('send'); }
+        } catch (e) { err.textContent = done ? t('suPart').replace('#', num(done)) : t('err'); btn.disabled = false; btn.textContent = t('send'); document.querySelectorAll('.thumbs button').forEach((b) => { b.style.display = ''; }); }
       };
     };
     window.__rm = (i) => { drafts.splice(i, 1); paint(); };
@@ -911,31 +917,115 @@
     const bm2 = Object.fromEntries((bt.data || []).map((b) => [b.id, b]));
     const total = {}; (en.data || []).forEach((e) => { total[e.batch_id] = (total[e.batch_id] || 0) + 1; });
     const got = {}, chk = {}; (sm.data || []).forEach((s) => { got[s.homework_id] = (got[s.homework_id] || 0) + 1; if (s.completion != null || s.status === 'published') chk[s.homework_id] = (chk[s.homework_id] || 0) + 1; });
-    const list = (hw.data || []).map((h) => `<div class="card" onclick="__hs('open','${h.id}')" style="cursor:pointer"><div class="row"><div class="sp"><b>${esc(h.title)}</b><div class="muted">${esc(bm2[h.batch_id] ? bm2[h.batch_id].name : '')} · ${fmt(h.due_at)}</div></div><span class="pill ${h.kind === 'exam' ? 'p-warn' : 'p-blue'}">${t(h.kind === 'exam' ? 'hsExam' : 'hsHw')}</span></div>
+    const list = (hw.data || []).map((h) => `<div class="card" onclick="__hs('open','${h.id}')" style="cursor:pointer"><div class="row"><div class="sp"><b>${esc(h.title)}</b><div class="muted">${esc(hsB(bm2[h.batch_id]))} · ${fmt(h.due_at)}</div></div><span class="pill ${h.kind === 'exam' ? 'p-warn' : 'p-blue'}">${t(h.kind === 'exam' ? 'hsExam' : 'hsHw')}</span></div>
       <div class="muted" style="margin-top:6px">${t('hsSub')}: <b style="color:var(--ink)">${num(String(got[h.id] || 0))}/${num(String(total[h.batch_id] || 0))}</b> · ${t('hsChecked')}: <b style="color:var(--ink)">${num(String(chk[h.id] || 0))}</b></div></div>`).join('');
     $app.innerHTML = top(t('hsT'), '') + `<main><button class="btn" style="margin-bottom:12px" onclick="__hs('new')">+ ${t('hsNew')}</button>${list || `<div class="muted">${t('hsNone')}</div>`}</main>${tabs('hws')}`;
   }
+  // ----- questions: book photo with circled questions, numbers, PDF or a board page -----
+  const hsB = (b, slots) => (b ? [b.subject || b.name, b.class_level ? clsName(b.class_level) : t('forAll'), slots ? slotLines(slots, b)[0] : ''].filter(Boolean).join(' · ') : '');
+  const CR = [['ক', 2], ['খ', 4], ['গ', 4]];
+  const bnNum = (x) => String(x).replace(/[০-৯]/g, (d) => '০১২৩৪৫৬৭৮৯'.indexOf(d));
+  const qTot = (q) => (q || []).reduce((n, x) => n + (+x.m || 0), 0);
+  let HQ = null;
+  const hsLocal = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16);
+  const hqId = () => Math.random().toString(36).slice(2, 9);
+  const hqIdb = (f, mode) => new Promise((ok) => { try { const o = indexedDB.open('amb_board', 1); o.onupgradeneeded = () => { o.transaction.abort(); }; o.onerror = () => ok(null); o.onsuccess = () => { const db = o.result; try { const tx = db.transaction('files', mode || 'readonly'), q = f(tx.objectStore('files')); tx.oncomplete = () => { ok(q && q.result); db.close(); }; tx.onerror = () => { ok(null); db.close(); }; } catch (e) { ok(null); db.close(); } }; } catch (e) { ok(null); } });
   async function hsNew() {
-    const [bt, ch, lg] = await Promise.all([sb.from('batches').select('*').eq('status', 'active').order('name'), sb.from('chapters').select('*').order('position'), sb.from('class_logs').select('*').order('taught_at', { ascending: false }).limit(300)]);
-    let batches = bt.data || [];
+    const now = new Date();
+    const [bt, ch, lg, sl, cl, bd] = await Promise.all([sb.from('batches').select('*').eq('status', 'active').order('name'), sb.from('chapters').select('*').order('position'), sb.from('class_logs').select('*').order('taught_at', { ascending: false }).limit(300), sb.from('batch_slots').select('*'), sb.from('classes').select('id,batch_id,starts_at,status').gte('starts_at', now.toISOString()).order('starts_at').limit(300), hqIdb((o) => o.get('__hw'))]);
+    let batches = bt.data || []; const slots = sl.data || [];
     if (me.role === 'teacher') { const mine = batches.filter((b) => (b.staff_ids || []).includes(me.id)); if (mine.length) batches = mine; }
+    batches = batches.slice().sort((a, b) => (+a.class_level || 99) - (+b.class_level || 99) || String(a.subject).localeCompare(String(b.subject), 'bn'));
     const chaps = ch.data || [];
     const copts = (bid) => { const b = batches.find((x) => x.id === bid); const l = chaps.filter((c) => b && c.class_level === (b.class_level || 'common') && c.subject === b.subject); const lx = (lg.data || []).find((x) => x.batch_id === bid && x.chapter_id); return `<option value="">${t('lvNoChap')}</option>${l.map((c) => `<option value="${c.id}" ${lx && lx.chapter_id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}`; };
+    const nextCls = (bid) => (cl.data || []).find((c) => c.batch_id === bid && c.status !== 'cancelled');
+    HQ = { imgs: [], rows: [], def: 5, batches, copts, nextCls, busy: false }; let bid = (batches[0] || {}).id;
+    if (bd && bd.pages && bd.pages.length && Date.now() - bd.at < 864e5) { for (const b of bd.pages) await hqAdd(b); if (bd.batch && batches.some((x) => x.id === bd.batch)) bid = bd.batch; hqIdb((o) => o.delete('__hw'), 'readwrite'); }
+    const due = new Date(now); due.setDate(due.getDate() + 1); due.setHours(21, 0, 0, 0);
     $app.innerHTML = top(t('hsNew'), '', 'hws') + `<main><div class="card">
-      <label>${t('hsBatch')}</label><select id="hsb" onchange="__hs('bchg')">${batches.map((b) => `<option value="${b.id}">${esc(b.name)}${b.class_level ? ' · ' + clsName(b.class_level) : ''}</option>`).join('')}</select>
-      <label>${t('hsKind')}</label><select id="hsk"><option value="hw">${t('hsHw')}</option><option value="exam">${t('hsExam')}</option></select>
-      <label>${t('hsTitle')}</label><input id="hst">
-      <label>${t('lvChap')}</label><select id="hsc">${batches[0] ? copts(batches[0].id) : ''}</select>
-      <label>${t('hsDue')}</label><input id="hsd" type="datetime-local">
-      <label>${t('hsMax')}</label><input id="hsm" type="number" inputmode="numeric" value="10">
-      <label>${t('hsLink')}</label><input id="hsl" type="url">
-      <button class="btn" style="margin-top:14px" onclick="__hs('save')">${t('hsSave')}</button></div></main>${tabs('hws')}`;
-    window.__hsData = { batches, copts };
+      <div class="hqseg" id="hqk"><button class="on" onclick="__hq('kind','hw')">${t('hsHw')}</button><button onclick="__hq('kind','exam')">${t('hsExam')}</button></div>
+      <label for="hsb">${t('hsBatch')}</label><select id="hsb" onchange="__hs('bchg')">${batches.map((b) => `<option value="${b.id}" ${b.id === bid ? 'selected' : ''}>${esc(hsB(b, slots))}</option>`).join('')}</select>
+      <label for="hsc">${t('lvChap')}</label><select id="hsc">${bid ? copts(bid) : ''}</select></div>
+      <div class="card"><h3 style="margin:0 0 4px">${t('hqQ')}</h3><div class="muted">${t('hqHelp')}</div>
+        <div class="hqadd"><button onclick="document.getElementById('hqcam').click()"><b>📷</b>${t('hqCam')}</button><button onclick="document.getElementById('hqgal').click()"><b>🖼</b>${t('hqGal')}</button><button onclick="__hq('numbox')"><b>${num('123')}</b>${t('hqNum')}</button></div>
+        <input id="hqcam" type="file" accept="image/*" capture="environment" style="display:none" onchange="__hq('files',this)"><input id="hqgal" type="file" accept="image/*,application/pdf,.pdf" multiple style="display:none" onchange="__hq('files',this)">
+        <div id="hqnum" style="display:none"><label for="hqref">${t('hqRef')}</label><input id="hqref" placeholder="${t('hqRefPh')}"><label for="hqns">${t('hqNs')}</label><div style="display:flex;gap:8px"><input id="hqns" placeholder="${t('hqNsPh')}" style="flex:1;min-width:0"><button class="btn" style="width:auto;padding:0 18px;margin:0;flex:none" onclick="__hq('nums')">${t('hqAddB')}</button></div></div>
+        <div class="err" id="hqerr" role="status"></div><div id="hqimgs"></div><div id="hqrows"></div></div>
+      <div class="card"><label for="hsd" style="margin-top:0">${t('hsDue')}</label><div class="hqchips"><button onclick="__hq('due',1)">${t('hqTom')}</button><button onclick="__hq('due',2)">${t('hqDay2')}</button><button onclick="__hq('due','n')">${t('hqNextC')}</button></div><input id="hsd" type="datetime-local" value="${hsLocal(due)}">
+      <label for="hst">${t('hqTitle')}</label><input id="hst" placeholder="${t('hqTitlePh')}">
+      <div class="err" id="hserr" role="alert"></div><button class="btn" id="hssave" style="margin-top:14px" onclick="__hs('save')">${t('hsSave')}</button></div></main>${tabs('hws')}`;
+    HQ.kind = 'hw'; hqDraw();
   }
+  async function hqAdd(blob) { const url = URL.createObjectURL(blob); const im = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; }); HQ.imgs.push({ id: hqId(), blob, url, im, w: im.naturalWidth, h: im.naturalHeight, marks: [] }); }
+  const hqNext = () => { const l = HQ.rows.map((r) => parseInt(bnNum(r.n), 10)).filter((x) => x > 0); return num(l.length ? Math.max(...l) + 1 : 1); };
+  const hqRow = (o) => { const r = { id: hqId(), n: hqNext(), m: HQ.def, cr: false, ...o }; HQ.rows.push(r); return r; };
+  function hqBadge(g, im, k) { // teacher's red circles with the question number beside them
+    g.lineCap = g.lineJoin = 'round'; im.marks.forEach((m) => { const row = HQ.rows.find((r) => r.id === m.row); g.strokeStyle = '#E11D1D'; g.lineWidth = 4 * k; m.st.forEach((p) => { g.beginPath(); p.forEach((q, i) => (i ? g.lineTo(q[0] * im.w, q[1] * im.h) : g.moveTo(q[0] * im.w, q[1] * im.h))); g.stroke(); }); if (!row) return; const b = hqBox(m), R = 21 * k; g.font = `700 ${25 * k}px "Hind Siliguri",sans-serif`; const tx = String(row.n), w = Math.max(R * 2, g.measureText(tx).width + 16 * k), x = Math.max(2, Math.min(im.w - w - 2, b[0] * im.w - w / 2)), y = Math.max(2, b[1] * im.h - R * 1.5); g.fillStyle = '#E11D1D'; g.beginPath(); g.roundRect(x, y, w, R * 2, R); g.fill(); g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(tx, x + w / 2, y + R + k); g.textAlign = 'left'; });
+  }
+  const hqBox = (m) => { let a = 9, b = 9, c = -9, d = -9; m.st.forEach((p) => p.forEach((q) => { a = Math.min(a, q[0]); b = Math.min(b, q[1]); c = Math.max(c, q[0]); d = Math.max(d, q[1]); })); return [a, b, c, d]; };
+  const hqFlat = (im, w) => { const c = document.createElement('canvas'), f = Math.min(1, (w || 1600) / Math.max(im.w, im.h)); c.width = Math.round(im.w * f); c.height = Math.round(im.h * f); const g = c.getContext('2d'); g.scale(f, f); g.drawImage(im.im, 0, 0, im.w, im.h); hqBadge(g, im, Math.max(im.w, im.h) / 1100); return c; };
+  function hqDraw() {
+    const a = document.getElementById('hqimgs'), b = document.getElementById('hqrows'); if (!a) return;
+    a.innerHTML = HQ.imgs.map((m) => `<div class="hqim" onclick="__hq('mark','${m.id}')"><span></span><div class="hqcap"><b>${m.marks.length ? num(m.marks.length) + t('hqMarked') : t('hqTapMark')}</b><button aria-label="${t('remove')}" onclick="event.stopPropagation();__hq('rmimg','${m.id}')">✕</button></div></div>`).join(''); a.querySelectorAll('.hqim span').forEach((e, i) => e.appendChild(hqFlat(HQ.imgs[i], 720)));
+    const se = document.getElementById('hserr'); if (se) se.textContent = '';
+    const tot = qTot(HQ.rows);
+    b.innerHTML = HQ.rows.length ? `<div class="hqh"><b>${num(HQ.rows.length)}${t('hqCount')}</b><span>${t('hsMax')}: <b>${num(tot)}</b></span></div>${HQ.rows.map((r) => `<div class="hqr"><input aria-label="${t('hqNo')}" value="${esc(r.n)}" onchange="__hq('n','${r.id}',this.value)"><button class="hqc ${r.cr ? 'on' : ''}" aria-pressed="${r.cr}" onclick="__hq('cr','${r.id}')">${t('hqCr')}</button>${r.cr ? `<span class="hqp">${CR.map(([k, m]) => k + ' ' + num(m)).join(' · ')}</span>` : `<button class="hqs" aria-label="−" onclick="__hq('m','${r.id}',-1)">−</button><b class="hqm">${num(r.m)}</b><button class="hqs" aria-label="+" onclick="__hq('m','${r.id}',1)">+</button>`}<button class="hqx" aria-label="${t('remove')}" onclick="__hq('rm','${r.id}')">✕</button></div>`).join('')}<div class="muted" style="margin-top:8px">${t('hqRowTip')}</div>` : HQ.imgs.length ? `<div class="muted" style="margin:10px 0 4px">${t('hqNoMark')}</div><label for="hsm">${t('hsMax')}</label><input id="hsm" type="number" inputmode="numeric" min="1" value="10">` : '';
+  }
+  function hqEditor(im) {
+    const d = document.createElement('div'); d.className = 'hqed'; d.innerHTML = `<div class="hqt"><button data-e="undo">↶ ${t('hqUndo')}</button><b></b><button class="ok" data-e="ok">${t('hqOk')}</button></div><canvas></canvas><div class="hqf">${t('hqEdTip')}</div>`; document.body.appendChild(d); document.body.style.overflow = 'hidden';
+    const c = d.querySelector('canvas'), g = c.getContext('2d'), P = new Map(); let z = 1, x = 0, y = 0, cw = 0, chh = 0, cur = null, pin = null; const k = Math.min(2.5, window.devicePixelRatio || 1);
+    const fit = () => { const q = c.getBoundingClientRect(); cw = q.width; chh = q.height; c.width = cw * k; c.height = chh * k; z = Math.min(cw / im.w, chh / im.h); x = (cw - im.w * z) / 2; y = (chh - im.h * z) / 2; draw(); };
+    const draw = () => { g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, c.width, c.height); g.setTransform(k * z, 0, 0, k * z, k * x, k * y); g.drawImage(im.im, 0, 0, im.w, im.h); hqBadge(g, im, Math.max(0.8 / z, Math.max(im.w, im.h) / 1100)); if (cur) { g.strokeStyle = '#E11D1D'; g.lineWidth = 3.2 / z; g.beginPath(); cur.forEach((q, i) => (i ? g.lineTo(q[0] * im.w, q[1] * im.h) : g.moveTo(q[0] * im.w, q[1] * im.h))); g.stroke(); } d.querySelector('.hqt b').textContent = num(im.marks.length) + t('hqMarked'); };
+    const at = (e) => { const q = c.getBoundingClientRect(); return [Math.max(0, Math.min(1, (e.clientX - q.left - x) / z / im.w)), Math.max(0, Math.min(1, (e.clientY - q.top - y) / z / im.h))]; };
+    const two = () => { const q = [...P.values()]; return { x: (q[0][0] + q[1][0]) / 2, y: (q[0][1] + q[1][1]) / 2, d: Math.max(20, Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1])) }; };
+    c.onpointerdown = (e) => { e.preventDefault(); c.setPointerCapture(e.pointerId); const q = c.getBoundingClientRect(); P.set(e.pointerId, [e.clientX - q.left, e.clientY - q.top]); if (P.size > 1) { cur = null; pin = two(); return draw(); } cur = [at(e)]; };
+    c.onpointermove = (e) => { if (!P.has(e.pointerId)) return; const q = c.getBoundingClientRect(); P.set(e.pointerId, [e.clientX - q.left, e.clientY - q.top]); if (pin && P.size > 1) { const n = two(), mn = Math.min(cw / im.w, chh / im.h), nz = Math.max(mn, Math.min(mn * 8, z * n.d / pin.d)), f = nz / z; x = n.x - (pin.x - x) * f; y = n.y - (pin.y - y) * f; z = nz; const W = im.w * z, H = im.h * z; x = W < cw ? (cw - W) / 2 : Math.min(0, Math.max(cw - W, x)); y = H < chh ? (chh - H) / 2 : Math.min(0, Math.max(chh - H, y)); pin = n; return draw(); } if (cur) { cur.push(at(e)); draw(); } };
+    c.onpointerup = c.onpointercancel = (e) => { P.delete(e.pointerId); if (pin) { if (!P.size) pin = null; return; } const s = cur; cur = null; if (s && e.type === 'pointerup') { const b = hqBox({ st: [s] }); if (Math.hypot((b[2] - b[0]) * im.w, (b[3] - b[1]) * im.h) * z > 22) { const hit = im.marks.find((m) => { const q = hqBox(m), ox = Math.min(q[2], b[2]) - Math.max(q[0], b[0]), oy = Math.min(q[3], b[3]) - Math.max(q[1], b[1]); return ox > 0 && oy > 0 && ox * oy > 0.4 * Math.min((q[2] - q[0]) * (q[3] - q[1]), (b[2] - b[0]) * (b[3] - b[1]) || 1); }); if (hit) hit.st.push(s); else im.marks.push({ st: [s], row: hqRow({ img: im.id }).id }); } } draw(); };
+    const shut = () => { window.removeEventListener('resize', fit); window.removeEventListener('hashchange', shut); d.remove(); document.body.style.overflow = ''; hqDraw(); };
+    d.onclick = (e) => { const b = e.target.closest('[data-e]'); if (!b) return; if (b.dataset.e === 'ok') return shut(); const m = im.marks[im.marks.length - 1]; if (!m) return; m.st.pop(); if (!m.st.length) { im.marks.pop(); HQ.rows = HQ.rows.filter((r) => r.id !== m.row); } draw(); };
+    window.addEventListener('resize', fit); window.addEventListener('hashchange', shut); fit();
+  }
+  async function hqPdf(file, say, add, most) {
+    const B = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/'; if (!window.pdfjsLib) await new Promise((ok, no) => { const e = document.createElement('script'); e.src = B + 'build/pdf.min.js'; e.onload = ok; e.onerror = () => no(new Error('net')); document.head.appendChild(e); });
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = B + 'build/pdf.worker.min.js'; const pd = await window.pdfjsLib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), cMapUrl: B + 'cmaps/', cMapPacked: true, standardFontDataUrl: B + 'standard_fonts/' }).promise; let a = 1, z = pd.numPages;
+    if (most) z = Math.min(z, most); else if (z > 1) { const v = prompt(t('hqPages').replace('#', num(z)), num(1)); if (v == null) return; const m = bnNum(v).match(/(\d+)(?:\s*[-–]\s*(\d+))?/); if (!m) return; a = Math.max(1, Math.min(z, +m[1])); z = Math.max(a, Math.min(z, +(m[2] || m[1]), a + 7)); }
+    for (let n = a; n <= z; n++) { say(n - a + 1, z - a + 1); const pg = await pd.getPage(n), v1 = pg.getViewport({ scale: 1 }), v = pg.getViewport({ scale: 1600 / Math.max(v1.width, v1.height) }), c = document.createElement('canvas'); c.width = v.width; c.height = v.height; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); await pg.render({ canvasContext: g, viewport: v }).promise; await (add || hqAdd)(await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.8))); }
+  }
+  window.__hq = async (a, b, v) => {
+    const E = (x) => { const e = document.getElementById('hqerr'); if (e) e.textContent = x || ''; }, row = HQ.rows.find((r) => r.id === b);
+    if (a === 'kind') { HQ.kind = b; document.querySelectorAll('#hqk button').forEach((e, i) => e.classList.toggle('on', (i === 1) === (b === 'exam'))); return; }
+    if (a === 'numbox') { const e = document.getElementById('hqnum'); e.style.display = e.style.display === 'none' ? '' : 'none'; if (!e.style.display) document.getElementById('hqref').focus(); return; }
+    if (a === 'due') { const d = new Date(), i = document.getElementById('hsd'); if (b === 'n') { const c = HQ.nextCls(document.getElementById('hsb').value); if (!c) { alert(t('hqNoNext')); return; } i.value = hsLocal(new Date(c.starts_at)); } else { d.setDate(d.getDate() + b); d.setHours(21, 0, 0, 0); i.value = hsLocal(d); } return; }
+    if (a === 'files') { const fs = [...b.files]; b.value = ''; if (!fs.length) return; const first = HQ.imgs.length; E(t('loading')); try { for (const f of fs) { if (HQ.imgs.length >= 12) { alert(t('hqMaxImg')); break; } if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) await hqPdf(f, (i, n) => E(`PDF ${num(i)}/${num(n)}`)); else await hqAdd(await shrink(f, 1600)); } E(''); } catch (e) { console.warn(e); E(t('hqBad')); } hqDraw(); if (HQ.imgs.length === first + 1) hqEditor(HQ.imgs[first]); return; }
+    if (a === 'mark') return hqEditor(HQ.imgs.find((m) => m.id === b));
+    if (a === 'rmimg') { const m = HQ.imgs.find((q) => q.id === b); if (m.marks.length && !confirm(t('hqRmImg'))) return; const ids = m.marks.map((q) => q.row); HQ.rows = HQ.rows.filter((r) => !ids.includes(r.id)); HQ.imgs = HQ.imgs.filter((q) => q !== m); URL.revokeObjectURL(m.url); return hqDraw(); }
+    if (a === 'nums') { const i = document.getElementById('hqns'), out = []; bnNum(i.value).replace(/\s*[-–]\s*/g, '-').split(/[,;।\s]+/).map((x) => x.trim()).filter(Boolean).forEach((x) => { const m = x.match(/^(\d+)\s*[-–]\s*(\d+)$/); if (m && +m[2] >= +m[1] && +m[2] - +m[1] < 60) for (let n = +m[1]; n <= +m[2]; n++) out.push(num(n)); else out.push(x.replace(/\d/g, (d) => num(d))); }); const have = new Set(HQ.rows.map((r) => String(r.n))); out.filter((n) => !have.has(n) && have.add(n)).slice(0, 80).forEach((n) => hqRow({ n })); if (!out.length) return E(t('hqNsPh')); E(''); i.value = ''; return hqDraw(); }
+    if (!row) return;
+    if (a === 'n') { row.n = v.trim().slice(0, 12) || row.n; return hqDraw(); }
+    if (a === 'm') { const was = HQ.def; row.m = Math.max(1, Math.min(100, row.m + v)); if (HQ.rows.length === 1) HQ.def = row.m; return hqDraw(); }
+    if (a === 'cr') { row.cr = !row.cr; row.m = row.cr ? 10 : HQ.def; return hqDraw(); }
+    if (a === 'rm') { HQ.rows = HQ.rows.filter((r) => r !== row); HQ.imgs.forEach((m) => { m.marks = m.marks.filter((q) => q.row !== row.id); }); return hqDraw(); }
+  };
+  async function hsSave() {
+    const g = (i) => { const e = document.getElementById(i); return e ? e.value : ''; }, er = (x) => { document.getElementById('hserr').textContent = x; }, bid = g('hsb'), due = g('hsd'); if (HQ.busy) return;
+    if (!bid || !due) return er(t('hqNeedB')); if (!HQ.imgs.length && !HQ.rows.length) return er(t('hqNeedQ')); if (new Date(due) < new Date()) return er(t('hqPast')); const dup = HQ.rows.map((r) => r.n).find((n, i, a) => a.indexOf(n) !== i); if (dup) return er(t('hqDup').replace('#', dup));
+    const bb = HQ.batches.find((x) => x.id === bid), cs = document.getElementById('hsc'), chn = cs.value ? cs.options[cs.selectedIndex].text : '', ref = g('hqref').trim(), btn = document.getElementById('hssave'); HQ.busy = true; btn.disabled = true; er('');
+    const id = crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, (c) => (+c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (+c / 4)))).toString(16)), paths = [];
+    try {
+      for (let i = 0; i < HQ.imgs.length; i++) { btn.textContent = `${t('hqUp')} ${num(i + 1)}/${num(HQ.imgs.length)}`; const bl = await new Promise((ok) => hqFlat(HQ.imgs[i], 1600).toBlob(ok, 'image/jpeg', 0.8)), p = `${id}/${i + 1}.jpg`; const u = await sb.storage.from('questions').upload(p, bl, { upsert: true, contentType: 'image/jpeg' }); if (u.error) throw u.error; paths.push(p); }
+      const qs = HQ.rows.map((r) => ({ n: r.n, m: r.m, ...(r.cr ? { parts: CR.map(([k, m]) => ({ k, m })) } : {}), ...(r.img ? { img: HQ.imgs.findIndex((m) => m.id === r.img) + 1 } : {}) }));
+      const title = g('hst').trim() || [ref || chn || (bb ? bb.subject : ''), qs.length ? num(qs.length) + t('hqTi') : ''].filter(Boolean).join(' · ');
+      const { error } = await sb.from('homeworks').insert({ id, batch_id: bid, title, subject: bb ? bb.subject : null, due_at: new Date(due).toISOString(), max_marks: qs.length ? qTot(qs) : Math.max(1, Number(bnNum(g('hsm'))) || 10), kind: HQ.kind, chapter_id: cs.value || null, q_files: paths, questions: qs, q_ref: ref || null }); if (error) throw error;
+      HQ.imgs.forEach((m) => URL.revokeObjectURL(m.url)); HQ = null; hsView = ''; return hwStaffScreen();
+    } catch (e) { console.warn(e); if (paths.length) sb.storage.from('questions').remove(paths); HQ.busy = false; btn.disabled = false; btn.textContent = t('hsSave'); er(/q_files|questions|bucket/i.test(e.message || '') ? t('hqSql') : (e.message || t('err'))); }
+  }
+  // the same question card for student and teacher
+  const qCard = (h, open) => { const q = h.questions || [], f = h.q_files || []; if (!q.length && !f.length && !h.question_url) return ''; return `<div class="card"><h3 style="margin:0 0 6px">${t('hqQ')}</h3>${h.q_ref ? `<div style="font-weight:700">${esc(h.q_ref)}</div>` : ''}${q.length ? `<div class="hqtags">${q.map((x) => `<span><b>${esc(x.n)}</b>${x.parts ? x.parts.map((p) => p.k).join('') + ' ' : ''}<i>${num(x.m)}</i></span>`).join('')}</div>` : ''}${f.length ? `<div id="qpics" data-open="${open ? 1 : ''}">${f.map(() => '<div class="hqph"></div>').join('')}</div>` : ''}${h.question_url ? `<div style="margin-top:8px"><a href="${esc(h.question_url)}" target="_blank" rel="noopener">PDF</a></div>` : ''}</div>`; };
+  const qUrls = {}; async function qPics(h) { const f = h.q_files || []; if (!f.length) return; if (!qUrls[h.id] || Date.now() - qUrls[h.id].at > 3e6) { const r = await sb.storage.from('questions').createSignedUrls(f, 3600); const u = ((r && r.data) || []).map((o) => o.signedUrl).filter(Boolean); if (!u.length) { const e0 = document.getElementById('qpics'); if (e0) e0.textContent = t('err'); return; } qUrls[h.id] = { at: Date.now(), u }; } const e = document.getElementById('qpics'); if (e) e.innerHTML = qUrls[h.id].u.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${t('hqQ')}"></a>`).join(''); }
   async function hsDetail(id) {
     const { data: h } = await sb.from('homeworks').select('*').eq('id', id).maybeSingle();
     if (!h) { hsView = ''; return hwStaffScreen(); }
-    const [bq, eq, sq] = await Promise.all([sb.from('batches').select('name').eq('id', h.batch_id).maybeSingle(), sb.from('enrollments').select('student_id').eq('batch_id', h.batch_id).eq('status', 'approved'), sb.from('submissions').select('*').eq('homework_id', id)]);
+    const [bq, eq, sq] = await Promise.all([sb.from('batches').select('name,subject,class_level').eq('id', h.batch_id).maybeSingle(), sb.from('enrollments').select('student_id').eq('batch_id', h.batch_id).eq('status', 'approved'), sb.from('submissions').select('*').eq('homework_id', id)]);
     const sids = (eq.data || []).map((e) => e.student_id);
     const { data: pr } = sids.length ? await sb.from('profiles').select('id,full_name,student_code,photo_url').in('id', sids) : { data: [] };
     const studs = (pr || []).slice().sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '', 'bn'));
@@ -949,11 +1039,11 @@
       const sel = rev ? studs.find((s) => s.id === rev) : null;
       const panel = sel ? `<div style="position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:40;overflow-y:auto"><div style="background:#fff;margin:24px 12px;border-radius:18px;padding:14px">
         <div class="row"><b class="sp">${esc(sel.full_name)}</b><button class="pill p-bad" style="border:0;cursor:pointer;font-family:inherit" onclick="__hs('close')">✕</button></div>
-        ${urls.length ? urls.map((u) => `<img src="${esc(u)}" style="width:100%;border-radius:12px;margin-top:10px;display:block">`).join('') : `<div class="muted" style="margin:10px 0">${t('loading')}</div>`}
+        ${urls.length ? urls.map((u) => `<img loading="lazy" src="${esc(u)}" style="width:100%;min-height:200px;border-radius:12px;margin-top:10px;display:block">`).join('') : `<div class="muted" style="margin:10px 0">${t('loading')}</div>`}
         <a href="#/progress/${sel.id}" style="display:inline-block;margin-top:12px;color:var(--blue);font-weight:700;text-decoration:none">📊 ${t('pgOpen')}</a>
         <div class="muted" style="margin:14px 0 6px;font-weight:700">${t('hsDone')}</div>
         <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">${[100, 80, 50, 0].map((v) => `<button class="btn" style="height:46px;font-size:15px;${v === 0 ? 'background:#B42318' : v === 100 ? 'background:#0F7B55' : v === 80 ? 'background:#1F5FD6' : 'background:#B45309'}" onclick="__hs('comp','${sel.id}',${v})">${num(String(v))}%</button>`).join('')}</div></div></div>` : '';
-      $app.innerHTML = top(h.title, `${esc(bq.data ? bq.data.name : '')} · ${fmt(h.due_at)}`, 'hws') + `<main>${h.question_url ? `<a class="pill p-blue" style="text-decoration:none;display:inline-block;margin-bottom:10px" href="${esc(h.question_url)}" target="_blank" rel="noopener">${t('hsLink')}</a>` : ''}${rows || `<div class="muted">${t('lvNoStud')}</div>`}<button class="btn ghost" style="margin-top:14px;color:#B42318" onclick="__hs('del','${id}')">${t('hsDelConfirm')}</button></main>${tabs('hws')}${panel}`;
+      $app.innerHTML = top(h.title, `${esc(hsB(bq.data))} · ${fmt(h.due_at)}`, 'hws') + `<main>${qCard(h)}${rows || `<div class="muted">${t('lvNoStud')}</div>`}<button class="btn ghost" style="margin-top:14px;color:#B42318" onclick="__hs('del','${id}')">${t('hsDelConfirm')}</button></main>${tabs('hws')}${panel}`; qPics(h);
     };
     window.__hsDetail = {
       rev: async (sid) => { rev = sid; urls = []; draw(); const x = subs[sid]; const paths = (x && x.pages) || []; if (paths.length) { const r = await sb.storage.from('scripts').createSignedUrls(paths, 900); urls = ((r && r.data) || []).map((o) => o.signedUrl).filter(Boolean); } if (rev === sid) draw(); },
@@ -965,19 +1055,10 @@
   window.__hs = async (act, a, b) => {
     if (act === 'new') { hsView = 'new'; return hwStaffScreen(); }
     if (act === 'open') { hsView = a; return hwStaffScreen(); }
-    if (act === 'bchg') { const d = window.__hsData; document.getElementById('hsc').innerHTML = d.copts(document.getElementById('hsb').value); return; }
+    if (act === 'bchg') { document.getElementById('hsc').innerHTML = HQ.copts(document.getElementById('hsb').value); return; }
     if (act === 'rev' || act === 'close' || act === 'comp') return window.__hsDetail[act](a, b);
-    if (act === 'del') { if (!confirm(t('hsDelConfirm'))) return; const { error } = await sb.from('homeworks').delete().eq('id', a); if (error) { alert(error.message || t('err')); return; } hsView = ''; return hwStaffScreen(); }
-    if (act === 'save') {
-      const g = (i) => document.getElementById(i).value;
-      const bid = g('hsb'), title = g('hst').trim(), due = g('hsd');
-      if (!bid || !title || !due) { alert(t('hsNeed')); return; }
-      const bb = window.__hsData.batches.find((x) => x.id === bid);
-      const row = { batch_id: bid, title, subject: bb ? bb.subject : null, due_at: new Date(due).toISOString(), max_marks: Number(g('hsm')) || 10, question_url: g('hsl').trim() || null, kind: g('hsk'), chapter_id: g('hsc') || null };
-      const { error } = await sb.from('homeworks').insert(row);
-      if (error) { alert(error.message || t('err')); return; }
-      hsView = ''; return hwStaffScreen();
-    }
+    if (act === 'del') { if (!confirm(t('hqDel'))) return; const fl = await sb.from('homeworks').select('q_files').eq('id', a).maybeSingle(); const { error } = await sb.from('homeworks').delete().eq('id', a); if (!error && fl.data && (fl.data.q_files || []).length) sb.storage.from('questions').remove(fl.data.q_files); if (error) { alert(error.message || t('err')); return; } hsView = ''; return hwStaffScreen(); }
+    if (act === 'save') return hsSave();
   };
 
   // ================= Progress dashboard (student / parent / staff) =================
@@ -1867,7 +1948,7 @@
       if (r === 'home' && me.role === 'parent') { location.hash = '#/progress'; return; }
       if (r === 'index') return await indexScreen();
       if (r === 'mine') { chClass = null; chSubj = null; return await mineScreen(); }
-      if (r === 'hws') { hsView = ''; return await hwStaffScreen(); }
+      if (r === 'hws') { hsView = id === 'new' ? 'new' : ''; if (id) history.replaceState(null, '', '#/hws'); return await hwStaffScreen(); }
       if (r === 'live') return await liveScreen(id);
       if (r === 'faculty') return await facultyScreen();
       if (r === 'progress') return await progressScreen(id);
