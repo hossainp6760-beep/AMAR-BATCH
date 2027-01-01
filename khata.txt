@@ -1,0 +1,197 @@
+// Amarbatch: AI দিয়ে খাতা দেখা (Supabase Edge Function, নাম: khata)
+// গোপন key থাকবে Supabase → Edge Functions → Secrets-এ: OPENROUTER_API_KEY
+import { createClient } from 'npm:@supabase/supabase-js@2';
+
+const env = (k: string) => Deno.env.get(k) || '';
+const OR = env('OPENROUTER_URL') || 'https://openrouter.ai/api/v1';
+const KEY = env('OPENROUTER_API_KEY').trim();
+const svc = () => { if (env('SUPABASE_SERVICE_ROLE_KEY')) return env('SUPABASE_SERVICE_ROLE_KEY'); try { const o = JSON.parse(env('SUPABASE_SECRET_KEYS') || '{}'); return String(o.default || Object.values(o)[0] || ''); } catch { return ''; } };
+const db: any = createClient(env('SUPABASE_URL'), svc(), { auth: { persistSession: false, autoRefreshToken: false } });
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
+const out = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
+const PER = 12; // pages in one request
+class Stop extends Error { code: string; constructor(code: string, m?: string) { super(m || code); this.code = code; } }
+const must = (r: any) => { if (r.error) throw new Error(r.error.message); return r.data; };
+const nd = (x: unknown) => String(x ?? '').replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d))).replace(/[\s.()।:]/g, '').toLowerCase();
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+
+// ---------- OpenRouter ----------
+async function or(path: string, body?: unknown, ms = 85000) {
+  if (!KEY) throw new Stop('nokey');
+  const c = new AbortController(), t = setTimeout(() => c.abort(), ms);
+  try {
+    const r = await fetch(OR + path, { method: body ? 'POST' : 'GET', signal: c.signal, headers: { Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json', 'X-Title': 'Amarbatch' }, body: body ? JSON.stringify(body) : undefined });
+    const tx = await r.text(); let j: any = {}; try { j = JSON.parse(tx); } catch { /* not json */ }
+    if (r.status === 401 || r.status === 403) throw new Stop('badkey', j?.error?.message); if (r.status === 402) throw new Stop('credit', j?.error?.message);
+    if (!r.ok || j.error) throw new Error(`${r.status} ${j?.error?.message || tx.slice(0, 160)}`);
+    return j;
+  } finally { clearTimeout(t); }
+}
+const shape = (meta: any, messages: unknown, max: number) => ({ messages, max_tokens: max, temperature: 0, ...(meta?.json ? { response_format: { type: 'json_object' } } : {}), ...(meta?.reason ? { reasoning: { effort: 'low' } } : {}) });
+const textOf = (j: any) => { const r = j?.body || j; const c = r?.choices?.[0]?.message?.content; return Array.isArray(c) ? c.map((x: any) => x.text || '').join('') : String(c || ''); };
+function readJson(t: string) { let s = t.replace(/```(?:json)?/g, ''); const a = s.indexOf('{'), b = s.lastIndexOf('}'); if (a < 0 || b <= a) throw new Error('ফল পড়া গেল না'); s = s.slice(a, b + 1); try { return JSON.parse(s); } catch { return JSON.parse(s.replace(/\\(?!["\\/bfnrtu])/g, '\\\\').replace(/,\s*([}\]])/g, '$1')); } }
+async function note(kind: string, model: string, meta: any, j: any) { const u = (j?.body || j)?.usage || {}; const cost = Number(u.cost ?? ((u.prompt_tokens || 0) * (meta?.pin || 0) + (u.completion_tokens || 0) * (meta?.pout || 0)) / 1e6) || 0; await db.from('ai_calls').insert({ kind, model, cost, tin: u.prompt_tokens || null, tout: u.completion_tokens || null }); return cost; }
+async function settings() {
+  const s = must(await db.from('ai_settings').select('*').eq('id', 1).maybeSingle()); if (!s) throw new Stop('sql'); if (!s.enabled) throw new Stop('off'); if (!s.model) throw new Stop('nomodel');
+  const n = new Date(Date.now() + 6 * 36e5), from = new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), 1) - 6 * 36e5).toISOString(); let spent = 0;
+  for (let i = 0; ; i += 1000) { const r = must(await db.from('ai_calls').select('cost').gte('created_at', from).order('id').range(i, i + 999)) || []; spent += r.reduce((a: number, x: any) => a + Number(x.cost), 0); if (r.length < 1000) break; }
+  if (spent >= Number(s.month_limit)) throw new Stop('limit'); return s;
+}
+async function links(bucket: string, paths: string[], sec = 172800) { if (!paths.length) return [] as string[]; const o: string[] = []; for (let i = 0; i < paths.length; i += 50) { const r = must(await db.storage.from(bucket).createSignedUrls(paths.slice(i, i + 50), sec)); r.forEach((x: any) => o.push(x.signedUrl || '')); } if (o.some((x) => !x)) throw new Error('ছবি পাওয়া গেল না'); return o; }
+const pic = (url: string) => ({ type: 'image_url', image_url: { url } }), say = (text: string) => ({ type: 'text', text });
+
+// ---------- answers first ----------
+const KEYSYS = `You are an expert Bangladeshi school mathematics teacher (NCTB, classes 5-12). Solve the given questions carefully and return the answer key as JSON only.
+- The question pictures may have red circles with a red number badge. Solve ONLY the circled questions, and use the badge number as "n". If nothing is circled, solve every question on the page and use its printed number.
+- If answer pictures are given, they are the teacher's own answers: trust them and copy the final answers from them. Use them to describe geometry figures.
+- Creative questions have parts ক, খ, গ: one item for each part that the list asks for.
+- Plain text only, no LaTeX: write x², √3, 23/5, ∠ABC, △ABC.
+- "q": the question in one short line with all numbers. "ans": the final answer with unit. "f": the main formula that must be used (short, may be ""). "fig": for geometry, the correct figure in words: point names, which sides or angles are equal, what is drawn or joined; otherwise "". "bn": the number printed in the book if it differs from "n". "sure": false if you could not read or solve it with confidence.
+Write Bangla where the question is in Bangla. Format: {"items":[{"n":"","part":"","bn":"","q":"","ans":"","f":"","fig":"","sure":true}]}`;
+const qList = (h: any) => (h.questions || []).map((q: any) => q.n + (q.parts ? ' (' + q.parts.map((p: any) => p.k).join(', ') + ')' : '')).join('; ');
+async function makeKey(id: string) {
+  const h = must(await db.from('homeworks').select('*').eq('id', id).maybeSingle()); if (!h) throw new Error('কাজটা নেই'); const k = must(await db.from('hw_keys').select('*').eq('homework_id', id).maybeSingle()) || { files: [] };
+  const put = (o: any) => db.from('hw_keys').upsert({ homework_id: id, files: k.files || [], updated_at: new Date().toISOString(), ...o });
+  if (!(h.q_files || []).length && !(k.files || []).length) { await put({ status: 'failed', error: 'noq' }); return; }
+  try {
+    const s = await settings(); await put({ status: 'making', error: null }); const q = await links('questions', h.q_files || [], 7200), a = await links('questions', k.files || [], 7200);
+    const b = must(await db.from('batches').select('class_level,subject').eq('id', h.batch_id).maybeSingle()) || {};
+    const msg = [{ role: 'system', content: KEYSYS }, { role: 'user', content: [say(`Class ${b.class_level || '-'}, subject ${b.subject || h.subject || '-'}. ${h.q_ref ? 'Source: ' + h.q_ref + '. ' : ''}Questions: ${qList(h) || 'all on the page'}`), ...q.flatMap((u, i) => [say(`Question picture ${i + 1}:`), pic(u)]), ...a.flatMap((u, i) => [say(`Teacher's answer picture ${i + 1}:`), pic(u)])] }];
+    const j = await or('/chat/completions', { model: s.model, ...shape(s.meta, msg, 9000) }, 125000); await note('key', s.model, s.meta, j);
+    const items = (readJson(textOf(j)).items || []).slice(0, 200).map((x: any) => ({ n: String(x.n || '').trim(), part: String(x.part || '').trim(), bn: String(x.bn || '').trim(), q: String(x.q || '').slice(0, 400), ans: String(x.ans || '').slice(0, 300), f: String(x.f || '').slice(0, 200), fig: String(x.fig || '').slice(0, 500), sure: x.sure !== false })).filter((x: any) => x.n);
+    if (!items.length) throw new Error('প্রশ্ন পড়া গেল না'); await put({ items, status: 'ready', error: null, approved_by: null });
+  } catch (e: any) { await put({ status: 'failed', error: e.code || String(e.message).slice(0, 200) }); }
+}
+
+// ---------- which questions are marked ----------
+function plan(h: any, key: any) { // [{n,m,parts:[{k,m}]}]
+  const its = key?.items || []; if ((h.questions || []).length) return h.questions.map((q: any) => ({ n: String(q.n), m: +q.m || 1, parts: q.parts?.length ? q.parts : [{ k: '', m: +q.m || 1 }] }));
+  const g: any[] = []; its.forEach((i: any) => { let q = g.find((x) => nd(x.n) === nd(i.n)); if (!q) g.push(q = { n: i.n, parts: [] }); q.parts.push({ k: i.part || '', m: 1 }); }); const each = (+h.max_marks || 10) / (g.length || 1); g.forEach((q) => { q.m = each; q.parts.forEach((p: any) => { p.m = each / q.parts.length; }); }); return g;
+}
+const rulesOf = async (h: any, b: any) => (must(await db.from('ai_rules').select('*').order('created_at', { ascending: false }).limit(300)) || []).filter((r: any) => (!r.kind || r.kind === h.kind) && (r.scope === 'all' || (r.scope === 'hw' && r.homework_id === h.id) || (r.scope === 'cls' && (r.class_level || '') === (b.class_level || '') && (r.subject || '') === (b.subject || '')))).slice(0, 40).reverse();
+
+const COMMON = `You check handwritten mathematics scripts of Bangladeshi school students against the teacher's answer key. Reply with JSON only.
+- Judge each question (and part ক/খ/গ) only from what is written. Match a solution to its question by the number written beside it, or by its content when the number is missing. A different correct method, an equivalent form (1/2 = 0.5, other order of terms) or a different drawing size or rotation is correct.
+- Never guess unreadable writing: use "unclear".
+- The pictures are one part of the script. If a solution starts or ends outside these pages set "cont": true. Do not report questions that are not on these pages.
+- "w" is a teacher's short remark in Bangla, 2 to 5 words, only when something is wrong: "সূত্র ভুল", "উত্তর মেলেনি", "চিহ্ন ভুল", "একক নেই". Otherwise "".
+- "marks" are red pen marks. "page" is the page number given before the picture. "box" is [x0,y0,x1,y1] around the wrong place, each from 0 to 1000 (x across the picture, y down). "t" is the correction to write beside it: the correct formula, the correct answer or the missing unit, very short, plain text without LaTeX. Give "box" only for a place you can really see; if unsure of the exact spot, box the whole line.`;
+const HWR = `This is HOMEWORK: a light check. Look at two things only: is the final answer right, and is the formula right. Ignore missing units, small slips, untidiness and missing steps when the final answer is right.
+"st": "ok" | "wrong" (final answer wrong or missing) | "formula" (wrong formula used) | "unclear".
+For "wrong" and "formula" give one mark: kind "line" under the wrong answer or formula, with the correct one in "t".`;
+const EXR = `This is an EXAM: check every step. For every mistake give a mark: kind "circle" around the wrong place (or "line" under it), with the correction in "t". A wrong formula must always be marked. A missing unit: circle the answer and write the unit in "t".
+For geometry compare the figure with "fig" in the key: point names, equal sides or angles, drawn and joined lines. If it agrees it is fine; mark each place that does not.
+"st": "ok" | "small" (final answer and formula right, but a small mistake or a missing unit) | "formula" (wrong formula) | "wrong" (final answer wrong or missing) | "unclear".
+"got": marks for that part. ok = full. wrong = 0. small = full minus 1, or minus 2 for a worse slip, never more than 1 off when the part carries 2 marks or less. The teacher's instructions below override this.`;
+async function bodyFor(job: any, c: any, memo: any) {
+  const m = memo[c.homework_id] || (memo[c.homework_id] = await (async () => { const h = must(await db.from('homeworks').select('*').eq('id', c.homework_id).single()), key = must(await db.from('hw_keys').select('*').eq('homework_id', h.id).maybeSingle()) || { items: [], files: [] }, b = must(await db.from('batches').select('class_level,subject').eq('id', h.batch_id).maybeSingle()) || {}; const geo = (key.items || []).some((i: any) => i.fig); return { h, key, rules: await rulesOf(h, b), geo: geo ? await links('questions', (key.files || []).slice(0, 4)) : [] }; })());
+  const qs = plan(m.h, m.key), exam = m.h.kind === 'exam', kl = (m.key.items || []).map((i: any) => `${i.n}${i.part ? ' ' + i.part : ''}${i.bn ? ` (book no. ${i.bn})` : ''}: ${i.q}\n   answer: ${i.ans}${i.f ? '\n   formula: ' + i.f : ''}${i.fig ? '\n   fig: ' + i.fig : ''}`).join('\n');
+  const sys = COMMON + '\n\n' + (exam ? EXR : HWR) + (m.rules.length ? '\n\nTeacher\'s instructions, always follow them:\n' + m.rules.map((r: any) => '- ' + r.body).join('\n') : '') + `\n\nFormat: {"a":[{"n":"","part":"","st":"","got":0,"w":"","cont":false,"marks":[{"page":1,"k":"line","box":[0,0,0,0],"t":""}]}]}`;
+  const a = job.p_from > 1 ? job.p_from - 1 : 1, paths = c.pages.slice(a - 1, job.p_to), u = await links('scripts', paths);
+  const user = [say(`Questions and marks: ${qs.map((q: any) => q.n + (q.parts.length > 1 || q.parts[0]?.k ? ' [' + q.parts.map((p: any) => `${p.k} ${p.m}`).join(', ') + ']' : ` [${q.m}]`)).join('; ')}\n\nAnswer key:\n${kl}`), ...m.geo.flatMap((x: string, i: number) => [say(`Teacher's correct figures ${i + 1}:`), pic(x)]), say(`The student's script, pages ${a} to ${job.p_to}${a < job.p_from ? ` (page ${a} was already checked and is only for context)` : ''}:`), ...u.flatMap((x, i) => [say(`Page ${a + i}:`), pic(x)])];
+  return shape(c.meta, [{ role: 'system', content: sys }, { role: 'user', content: user }], exam ? 7000 : 5000);
+}
+
+// ---------- put the parts together ----------
+function combine(h: any, key: any, rules: number, jobs: any[], pages: number) {
+  const qs = plan(h, key), exam = h.kind === 'exam', all: any[] = []; jobs.sort((a, b) => a.part - b.part).forEach((j) => (j.result?.a || []).forEach((x: any) => all.push({ ...x, _j: j })));
+  const bn: Record<string, string> = {}; (key?.items || []).forEach((i: any) => { if (i.bn) bn[nd(i.bn)] = nd(i.n); }); const names = new Set(qs.map((q: any) => nd(q.n))); const nn = (x: any) => { const v = nd(x.n); return names.has(v) ? v : bn[v] || v; };
+  const marks: any[] = []; let need = false;
+  const q = qs.map((z: any) => ({ n: z.n, m: z.m, p: z.parts.map((p: any) => {
+    const l = all.filter((x) => nn(x) === nd(z.n) && (nd(x.part) === nd(p.k) || (!p.k && !x.part) || (z.parts.length === 1))); if (!l.length) return { k: p.k, m: p.m, st: 'none', got: 0, w: '' };
+    const fin = l.filter((x) => !x.cont), e = (fin.length ? fin : l)[(fin.length ? fin : l).length - 1]; let st = ['ok', 'wrong', 'formula', 'small', 'unclear'].includes(e.st) ? e.st : 'unclear'; if (!exam && st === 'small') st = 'ok'; if (!fin.length && st !== 'ok') st = st === 'unclear' ? st : 'wrong';
+    const g = Number(e.got), m = +p.m; let got = 0; if (st === 'ok') got = m; else if (st === 'small') got = Number.isFinite(g) ? (rules ? clamp(g, 0, m) : clamp(g, m - (m <= 2 ? 1 : 2), m - 1)) : m - 1; else if (st === 'formula' && rules && Number.isFinite(g)) got = clamp(g, 0, m); got = Math.max(0, Math.round(got * 2) / 2); if (st === 'unclear') need = true;
+    l.forEach((x) => (Array.isArray(x.marks) ? x.marks : []).slice(0, 8).forEach((k: any) => { const pg = Number(k.page); if (!(pg >= x._j.p_from && pg <= x._j.p_to && pg <= pages)) return; let b = Array.isArray(k.box) ? k.box.map(Number) : []; if (b.length !== 4 || b.some((v: number) => !Number.isFinite(v) || v < 0 || v > 1000)) b = []; if (b.length) { b = [Math.min(b[0], b[2]), Math.min(b[1], b[3]), Math.max(b[0], b[2]), Math.max(b[1], b[3])]; if (b[2] - b[0] < 6 || b[3] - b[1] > 700) b = []; } const t = String(k.t || '').replace(/[$\\]/g, '').slice(0, 60); if (st === 'ok' && !exam) return; if (b.length || t) marks.push({ page: pg, k: k.k === 'circle' ? 'circle' : 'line', box: b, t, n: z.n }); }));
+    return { k: p.k, m, st, got, w: st === 'ok' ? '' : String(e.w || '').slice(0, 40) };
+  }) }));
+  return { ...total(q, exam), q, marks: marks.slice(0, 300), need, v: 2 };
+}
+function total(q: any[], exam: boolean) { const max = q.reduce((a, z) => a + +z.m, 0), got = q.reduce((a, z) => a + z.p.reduce((s: number, p: any) => s + +p.got, 0), 0), fr = q.map((z) => z.p.filter((p: any) => p.st === 'ok' || p.st === 'small').length / (z.p.length || 1)); return { got, max, pct: Math.round(exam ? (got * 100) / (max || 1) : (fr.reduce((a, b) => a + b, 0) * 100) / (fr.length || 1)), wrong: q.filter((z) => z.p.some((p: any) => ['wrong', 'formula'].includes(p.st))).map((z) => z.n), none: q.filter((z) => z.p.every((p: any) => p.st === 'none')).map((z) => z.n) }; }
+
+async function finish(ids: string[]) {
+  for (const id of new Set(ids)) {
+    const js = must(await db.from('ai_jobs').select('*').eq('check_id', id)) || []; if (!js.length || js.some((j: any) => !['done', 'failed'].includes(j.status))) continue; const c = must(await db.from('ai_checks').select('*').eq('id', id).eq('status', 'queued').maybeSingle()); if (!c) continue;
+    const bad = js.find((j: any) => j.status === 'failed'); if (bad) { await db.from('ai_checks').update({ status: 'failed', error: bad.error, done_at: new Date().toISOString() }).eq('id', id); continue; }
+    const h = must(await db.from('homeworks').select('*').eq('id', c.homework_id).single()), key = must(await db.from('hw_keys').select('*').eq('homework_id', h.id).maybeSingle()), b = must(await db.from('batches').select('class_level,subject').eq('id', h.batch_id).maybeSingle()) || {};
+    const r = combine(h, key, (await rulesOf(h, b)).length, js, c.pages.length); await db.from('ai_checks').update({ status: 'done', result: r, need: r.need, error: null, done_at: new Date().toISOString() }).eq('id', id);
+    const s = must(await db.from('ai_settings').select('auto_publish').eq('id', 1).single()); // one in ten still goes to the teacher
+    if (!c.trial && s.auto_publish && !r.need && Math.random() > 0.1) await db.from('submissions').update({ feedback: r, completion: r.pct, marks: r.got, status: 'published', ai_checked: true, checked_at: new Date().toISOString() }).eq('id', c.submission_id).eq('status', 'submitted');
+  }
+}
+async function jobDone(job: any, c: any, j: any, kind: string) {
+  const cost = kind === 'batch' ? await note('batch', c.model, { pin: (c.meta?.pin || 0) / 2, pout: (c.meta?.pout || 0) / 2 }, j) : await note(c.trial ? 'trial' : 'check', c.model, c.meta, j); await db.rpc('ai_cost', { cid: c.id, v: cost });
+  try { const r = readJson(textOf(j)); if (!Array.isArray(r.a)) throw new Error('ফল অসম্পূর্ণ'); await db.from('ai_jobs').update({ status: 'done', result: r, error: null }).eq('id', job.id); } catch (e: any) { await jobBad(job, e); }
+}
+const jobBad = (job: any, e: any) => db.from('ai_jobs').update({ status: job.tries >= 3 || e.code ? 'failed' : 'queued', batch_id: null, error: e.code || String(e.message || e).slice(0, 200) }).eq('id', job.id);
+
+// ---------- start checking ----------
+async function enqueue(hw: string, subs: string[] | null, o: any = {}) {
+  const s = await settings(), h = must(await db.from('homeworks').select('id').eq('id', hw).maybeSingle()); if (!h) return 0; const key = must(await db.from('hw_keys').select('status,items').eq('homework_id', hw).maybeSingle()); if (!key || key.status !== 'approved' || !(key.items || []).length) throw new Stop('nokeyans');
+  let q = db.from('submissions').select('id,pages,status').eq('homework_id', hw); if (subs) q = q.in('id', subs); else q = q.eq('status', 'submitted'); const l = (must(await q) || []).filter((x: any) => (x.pages || []).length); if (!l.length) return 0;
+  const old = must(await db.from('ai_checks').select('submission_id,status,pages').eq('homework_id', hw).eq('trial', false)) || []; let n = 0; const model = o.model || s.model, meta = o.model ? o.meta || {} : s.meta;
+  for (const x of l) { const same = old.filter((c: any) => c.submission_id === x.id && JSON.stringify(c.pages) === JSON.stringify(x.pages)); if (!o.trial && same.some((c: any) => c.status === 'queued')) continue; if (!o.again && !o.trial && same.some((c: any) => c.status === 'done' || (o.auto && c.status === 'failed'))) continue;
+    const ci = await db.from('ai_checks').insert({ submission_id: x.id, homework_id: hw, pages: x.pages, model, meta, batch: !o.trial && !o.now && s.batch && !!meta.batch, trial: !!o.trial }).select('id').single(); if (ci.error?.code === '23505') continue; const c = must(ci), js: any[] = []; for (let a = 1, i = 0; a <= x.pages.length; a += PER) js.push({ check_id: c.id, part: i++, p_from: a, p_to: Math.min(x.pages.length, a + PER - 1) }); must(await db.from('ai_jobs').insert(js)); n++; }
+  return n;
+}
+
+// ---------- the worker ----------
+async function work() {
+  const t0 = Date.now(), old = (m: number) => new Date(Date.now() - m * 6e4).toISOString();
+  const st = must(await db.from('ai_jobs').select('id,tries,check_id').eq('status', 'run').lt('taken_at', old(4))) || []; for (const j of st) await jobBad(j, new Error('সময় শেষ')); await finish(st.map((j: any) => j.check_id));
+  await pollBatches();
+  let s: any; try { s = await settings(); } catch (e: any) { if (e.code === 'limit') return { stop: 'limit' }; return { stop: e.code || e.message }; }
+  // deadline passed and the answers are approved → start by itself
+  const due = must(await db.from('homeworks').select('id,hw_keys!inner(status)').eq('hw_keys.status', 'approved').lt('due_at', new Date().toISOString()).gt('due_at', old(4320))) || []; for (const h of due) { try { await enqueue(h.id, null, { auto: true }); } catch (e) { console.warn(e); } }
+  await sendBatches(s);
+  const memo: any = {}; while (Date.now() - t0 < 50000) {
+    const js = must(await db.rpc('ai_take', { n: 5, want_batch: false })) || []; if (!js.length) break; const cs = must(await db.from('ai_checks').select('*').in('id', js.map((j: any) => j.check_id))); let stop: any = null;
+    await Promise.all(js.map(async (job: any) => { const c = cs.find((x: any) => x.id === job.check_id); try { const body = await bodyFor(job, c, memo); await jobDone(job, c, await or('/chat/completions', { model: c.model, ...body }), 'sync'); } catch (e: any) { if (e.code) stop = e; await jobBad(job, e); } }));
+    await finish(js.map((j: any) => j.check_id)); if (stop) return { stop: stop.code }; try { await settings(); } catch { return { stop: 'limit' }; }
+  }
+  await sweep(); return { ok: true };
+}
+async function sendBatches(s: any) {
+  const js = must(await db.rpc('ai_take', { n: 150, want_batch: true })) || []; if (!js.length) return; const cs = must(await db.from('ai_checks').select('*').in('id', [...new Set(js.map((j: any) => j.check_id))])), memo: any = {}, by: Record<string, any[]> = {};
+  for (const j of js) { const c = cs.find((x: any) => x.id === j.check_id); try { (by[c.model] = by[c.model] || []).push({ j, body: await bodyFor(j, c, memo) }); } catch (e) { await jobBad(j, e); await finish([j.check_id]); } }
+  for (const [model, l] of Object.entries(by)) { try { const r = await or('/batches', { endpoint: '/v1/chat/completions', model, requests: l.map((x) => ({ custom_id: x.j.id, body: x.body })) }); if (!r.id) throw new Error('batch id নেই'); await db.from('ai_batches').insert({ id: r.id, model }); await db.from('ai_jobs').update({ status: 'sent', batch_id: r.id }).in('id', l.map((x) => x.j.id)); } catch (e: any) { for (const x of l) await jobBad(x.j, e); await finish(l.map((x) => x.j.check_id)); } }
+}
+async function pollBatches() {
+  const l = must(await db.from('ai_batches').select('*').eq('status', 'open').order('polled_at', { nullsFirst: true }).limit(4)) || [];
+  for (const b of l) {
+    let r: any; try { r = await or('/batches/' + b.id, undefined, 40000); } catch (e: any) { await db.from('ai_batches').update({ polled_at: new Date().toISOString() }).eq('id', b.id); if (!/^(404|410)/.test(e.message)) continue; r = { status: 'failed', error: { message: e.message } }; }
+    await db.from('ai_batches').update({ polled_at: new Date().toISOString() }).eq('id', b.id); if (!['completed', 'failed', 'expired', 'cancelled'].includes(r.status)) continue;
+    const js = must(await db.from('ai_jobs').select('*').eq('batch_id', b.id).eq('status', 'sent')) || [], cs = js.length ? must(await db.from('ai_checks').select('*').in('id', [...new Set(js.map((j: any) => j.check_id))])) : [];
+    const res = new Map((r.results || []).map((x: any) => [x.custom_id, x]));
+    for (const j of js) { const x: any = res.get(j.id), c = cs.find((q: any) => q.id === j.check_id); if (x?.response && !x.error) await jobDone(j, c, x.response, 'batch'); else await jobBad(j, new Error(x?.error?.message || r.error?.message || r.status)); }
+    await db.from('ai_batches').update({ status: r.status }).eq('id', b.id); await finish(js.map((j: any) => j.check_id));
+  }
+}
+// old pictures: homework 3 days, exam 7 days after the result is out. "keep" and unpublished scripts stay.
+async function sweep() {
+  const l = must(await db.from('submissions').select('id,pages,checked_at,homeworks!inner(kind)').eq('status', 'published').eq('keep', false).neq('pages', '{}').lt('checked_at', new Date(Date.now() - 3 * 864e5).toISOString()).limit(20)) || [];
+  for (const x of l) { if (x.homeworks.kind === 'exam' && Date.now() - +new Date(x.checked_at) < 7 * 864e5) continue; const r = await db.storage.from('scripts').remove(x.pages); if (!r.error) await db.from('submissions').update({ pages: [] }).eq('id', x.id); }
+}
+
+const later = (p: Promise<unknown>) => { const q = p.catch((e) => console.error(e)); try { (globalThis as any).EdgeRuntime.waitUntil(q); } catch { /* local */ } };
+Deno.serve(async (req: Request) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  try {
+    const b = await req.json().catch(() => ({})); if (b.do === 'tick') { later(work()); return out({ ok: true }); }
+    const tk = (req.headers.get('Authorization') || '').replace(/^Bearer /, ''), u = tk ? (await db.auth.getUser(tk)).data?.user : null; if (!u) return out({ error: 'login' }, 401);
+    const p = must(await db.from('profiles').select('role,approved').eq('id', u.id).maybeSingle()), admin = p?.role === 'admin'; if (!p || !(admin || (['teacher', 'assistant'].includes(p.role) && p.approved))) return out({ error: 'staff' }, 403);
+    if (b.do === 'key') { const s = await settings(); void s; later(makeKey(b.hw)); return out({ ok: true }); }
+    if (b.do === 'check') { const n = await enqueue(b.hw, b.subs || null, { again: b.again, now: b.now, ...(b.trial && admin ? { trial: true, model: b.model, meta: b.meta } : {}) }); later(work()); return out({ ok: true, n }); }
+    if (b.do === 'rule') { // teacher's words → one short rule
+      const t = String(b.text || '').trim().slice(0, 600); if (t.length < 3) return out({ error: 'short' }, 400); try { const s = await settings(); const j = await or('/chat/completions', { model: s.model, ...shape(s.meta, [{ role: 'system', content: 'A teacher tells how scripts must be checked. Rewrite it as ONE short clear rule in Bangla (at most 25 words) that can be used for other students\' scripts too: no student name, no question number unless the rule is only about that question. Keep exactly what the teacher wants, add nothing. JSON only: {"rule":""}' }, { role: 'user', content: (b.ctx ? 'Context: ' + String(b.ctx).slice(0, 300) + '\n' : '') + 'Teacher: ' + t }], 1500) }, 40000); await note('rule', s.model, s.meta, j); return out({ rule: String(readJson(textOf(j)).rule || t).slice(0, 400) }); } catch (e: any) { if (e.code && e.code !== 'limit') throw e; return out({ rule: t.slice(0, 400) }); }
+    }
+    if (!admin) return out({ error: 'admin' }, 403);
+    if (b.do === 'test') { const k = await or('/key', undefined, 20000); return out({ ok: true, left: k.data?.limit_remaining ?? null, used: k.data?.usage ?? null }); }
+    if (b.do === 'models') {
+      const all = (await or('/models?input_modalities=image', undefined, 30000)).data || []; let bs = new Set<string>(); try { bs = new Set(((await or('/models?input_modalities=image&endpoints=' + encodeURIComponent('/api/v1/batches'), undefined, 30000)).data || []).map((m: any) => m.id)); if (bs.size >= all.length) bs = new Set(); } catch { /* filter not available */ }
+      const m: Record<string, any> = {}, pr = (x: any) => Number(x?.pricing?.prompt) * 1e6, po = (x: any) => Number(x?.pricing?.completion) * 1e6; const ok = (x: any) => (x.architecture?.input_modalities || []).includes('image') && (!x.architecture?.output_modalities || x.architecture.output_modalities.includes('text')) && !x.architecture?.output_modalities?.includes('image') && pr(x) > 0 && po(x) > 0 && !/:free$/.test(x.id);
+      all.filter((x: any) => ok(x) && !/:batch$/.test(x.id)).forEach((x: any) => { const sp = x.supported_parameters || []; m[x.id] = { id: x.id, name: x.name, pin: pr(x), pout: po(x), json: sp.includes('response_format'), reason: sp.includes('reasoning'), batch: bs.has(x.id) }; }); all.filter((x: any) => /:batch$/.test(x.id)).forEach((x: any) => { const q = m[x.id.replace(/:batch$/, '')]; if (q) { q.batch = true; q.bin = pr(x); q.bout = po(x); } });
+      return out({ models: Object.values(m) });
+    }
+    return out({ error: 'what' }, 400);
+  } catch (e: any) { console.error(e); return out({ error: e.code || e.message || 'error' }, e.code ? 400 : 500); }
+});
