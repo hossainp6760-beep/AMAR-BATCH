@@ -1555,17 +1555,18 @@
     } else if (adminTab === 'teacher') {
       teachersTab({ head, bar, isAdmin, people, faculty, batches, slots, searchBox, wireSearch, showX });
     } else {
-      $app.innerHTML = head() + `<main>${bar}${searchBox}<div id="alist"></div>${adminTab === 'assistant' && isAdmin ? `<div class="card"><b>＋ ${t('asAdd')}</b><div class="muted" style="font-size:14px;margin:6px 0 10px">${t('asHow')}</div><input id="asq" inputmode="tel" placeholder="${esc(t('phonePh'))}"><div id="asr" style="margin-top:10px"></div></div>` : ''}</main>${tabs('admin')}`;
-      const asq = document.getElementById('asq');
-      if (asq) asq.oninput = () => { const q = asq.value.trim(); const el = document.getElementById('asr');
-        if (q.length < 11) { el.innerHTML = ''; return; }
-        const f = people.filter((p) => p.phone === q && !['admin', 'assistant'].includes(p.role));
-        el.innerHTML = f.length ? f.map((p) => row(p, btn('p-ok', 'mkA', p.id, 'mkA'), `<div class="muted">${t({ student: 'roleStudent', teacher: 'roleTeacher', parent: 'roleParent' }[p.role])}</div>`)).join('') : `<div class="muted">${t('noUsers')}</div>`; };
+      $app.innerHTML = head() + `<main>${bar}${searchBox}<div id="alist"></div>${adminTab === 'assistant' && isAdmin ? `<button class="btn" id="asb">＋ ${t('asAdd')}</button><div id="asr"></div>` : ''}</main>${tabs('admin')}`;
+      const asb = document.getElementById('asb');
+      if (asb) asb.onclick = () => { const el = document.getElementById('asr'); if (el.innerHTML) { el.innerHTML = ''; return; }
+        const l = people.filter((p) => p.role === 'teacher' && !p.suspended).sort((a, b) => (a.full_name || '').localeCompare(b.full_name || '', 'bn'));
+        el.innerHTML = `<div class="card" style="margin-top:12px"><b>${t('asPick')}</b>${l.length ? l.map((p) => `<div class="row" style="padding:10px 0;border-top:1px solid #EEE;margin-top:8px;gap:12px;cursor:pointer" onclick="__adm('mkA','${p.id}')">${avatar(p, 44)}<div class="sp" style="min-width:0"><b>${esc(p.full_name)}</b><div class="muted">${esc([p.subject, p.phone].filter(Boolean).join(' · '))}</div></div>${p.approved ? '' : pill('p-warn', 'tcWait')}<span class="muted" style="font-size:20px">›</span></div>`).join('') : `<div class="muted" style="margin-top:8px">${t('asNone')}</div>`}</div>`;
+        el.scrollIntoView && el.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
       wireSearch(() => {
         const list = match(people.filter((p) => p.role === adminTab), ['full_name', 'student_code', 'phone', 'subject']);
         document.getElementById('alist').innerHTML = list.length ? list.map((p) => {
           let acts = '';
           if (isAdmin) {
+            if (p.role === 'assistant') acts += btn('p-blue', 'mkT', p.id, 'asBack');
             acts += btn('p-blue', 'pw', p.id, 'pePw') + (p.suspended ? btn('p-ok', 'un', p.id, 'suOpen') : btn('p-warn', 'su', p.id, 'suDo')) + btn('p-bad', 'del', p.id, 'del');
           }
           return row(p, acts, (p.suspended ? pill('p-bad', 'suPill') : '') + enrInfo(p));
@@ -1579,7 +1580,8 @@
       if (act === 'apT') err = (await sb.from('profiles').update({ approved: true }).eq('id', id)).error;
       else if (act === 'apE') err = (await sb.from('enrollments').update({ status: 'approved' }).eq('id', id)).error;
       else if (act === 'rjE') err = (await sb.from('enrollments').update({ status: 'rejected' }).eq('id', id)).error;
-      else if (act === 'mkA') { if (!confirm(t('mkAConfirm'))) return; err = (await sb.from('profiles').update({ role: 'assistant', approved: true }).eq('id', id)).error; }
+      else if (act === 'mkA') { if (!confirm(byId[id].full_name + '\n' + t('asAsk'))) return; err = (await sb.from('profiles').update({ role: 'assistant', approved: true }).eq('id', id)).error; }
+      else if (act === 'mkT') { if (!confirm(byId[id].full_name + '\n' + t('asBackAsk'))) return; err = (await sb.from('profiles').update({ role: 'teacher', approved: true }).eq('id', id)).error; }
       else if (act === 'del') { if (!confirm(t('delConfirm'))) return; err = (await sb.rpc('admin_delete_user', { uid: id })).error; }
       else if (act === 'pw') {
         const x = byId[id]; const r6 = new Uint32Array(1); crypto.getRandomValues(r6);
