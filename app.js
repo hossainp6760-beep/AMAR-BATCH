@@ -22,6 +22,8 @@
     render();
   };
   window.__setLang = setLang;
+  // installed app: open the board inside the app window (no browser bar)
+  if (document.addEventListener) document.addEventListener('click', (e) => { const l = e.target.closest && e.target.closest('a[href^="board.html"]'); if (l && matchMedia('(display-mode: standalone),(display-mode: fullscreen)').matches) { e.preventDefault(); e.stopPropagation(); location.href = l.href; } }, true);
 
   const toggle = (light) => `<div class="tog${light ? ' light' : ''}"><button class="${lang === 'bn' ? 'on' : ''}" onclick="__setLang('bn')">বাংলা</button><button class="${lang === 'en' ? 'on' : ''}" onclick="__setLang('en')">English</button></div>`;
   const BOOK = (w) => `<svg width="${w}" height="${w * 0.78}" viewBox="0 0 72 56" aria-label="logo"><path d="M36 12C30 7 18 5 6 8V46C18 43 30 45 36 50Z" fill="#fff"/><path d="M36 12C42 7 54 5 66 8V46C54 43 42 45 36 50Z" fill="#CFE0FF"/><path d="M13 18c6-1 11 0 16 2M13 26c6-1 11 0 16 2M13 34c6-1 11 0 16 2M59 18c-6-1-11 0-16 2M59 26c-6-1-11 0-16 2M59 34c-6-1-11 0-16 2" fill="none" stroke="#2B6FE0" stroke-width="2.2" stroke-linecap="round"/></svg>`;
