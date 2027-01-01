@@ -64,7 +64,8 @@ async function makeKey(id: string) {
 }
 
 // ---------- which questions are marked ----------
-function plan(h: any, key: any) { // [{n,m,parts:[{k,m}]}]
+const plan = (h: any, key: any, only?: string[] | null) => { const q = plan0(h, key); return only?.length ? q.filter((x: any) => only.some((n) => nd(n) === nd(x.n))) : q; };
+function plan0(h: any, key: any) { // [{n,m,parts:[{k,m}]}]
   const its = key?.items || []; if ((h.questions || []).length) return h.questions.map((q: any) => ({ n: String(q.n), m: +q.m || 1, parts: q.parts?.length ? q.parts : [{ k: '', m: +q.m || 1 }] }));
   const g: any[] = []; its.forEach((i: any) => { let q = g.find((x) => nd(x.n) === nd(i.n)); if (!q) g.push(q = { n: i.n, parts: [] }); q.parts.push({ k: i.part || '', m: 1 }); }); const each = (+h.max_marks || 10) / (g.length || 1); g.forEach((q) => { q.m = each; q.parts.forEach((p: any) => { p.m = each / q.parts.length; }); }); return g;
 }
@@ -72,7 +73,7 @@ const rulesOf = async (h: any, b: any) => (must(await db.from('ai_rules').select
 
 const COMMON = `You check handwritten mathematics scripts of Bangladeshi school students against the teacher's answer key. Reply with JSON only.
 - Judge each question (and part ক/খ/গ) only from what is written. Match a solution to its question by the number written beside it, or by its content when the number is missing. A different correct method, an equivalent form (1/2 = 0.5, other order of terms) or a different drawing size or rotation is correct.
-- Never guess unreadable writing: use "unclear".
+- Never guess unreadable writing. Use "unclear" ONLY when the final answer itself cannot be read. Blurred or untidy steps are not a reason for "unclear" when the final answer can be read.
 - The pictures are one part of the script. If a solution starts or ends outside these pages set "cont": true. Do not report questions that are not on these pages.
 - "w" is a teacher's short remark in Bangla, 2 to 5 words, only when something is wrong: "সূত্র ভুল", "উত্তর মেলেনি", "চিহ্ন ভুল", "একক নেই". Otherwise "".
 - "marks" are red pen marks. "page" is the page number given before the picture. "box" is [x0,y0,x1,y1] around the wrong place, each from 0 to 1000 (x across the picture, y down). "t" is the correction to write beside it: the correct formula, the correct answer or the missing unit, very short, plain text without LaTeX. Give "box" only for a place you can really see; if unsure of the exact spot, box the whole line.`;
@@ -81,11 +82,11 @@ const HWR = `This is HOMEWORK: a light check. Look at two things only: is the fi
 For "wrong" and "formula" give one mark: kind "line" under the wrong answer or formula, with the correct one in "t".`;
 const EXR = `This is an EXAM: check every step. For every mistake give a mark: kind "circle" around the wrong place (or "line" under it), with the correction in "t". A wrong formula must always be marked. A missing unit: circle the answer and write the unit in "t".
 For geometry compare the figure with "fig" in the key: point names, equal sides or angles, drawn and joined lines. If it agrees it is fine; mark each place that does not.
-"st": "ok" | "small" (final answer and formula right, but a small mistake or a missing unit) | "formula" (wrong formula) | "wrong" (final answer wrong or missing) | "unclear".
-"got": marks for that part. ok = full. wrong = 0. small = full minus 1, or minus 2 for a worse slip, never more than 1 off when the part carries 2 marks or less. The teacher's instructions below override this.`;
+"st": "ok" | "small" (final answer and formula right, but a small mistake or a missing unit) | "part" (final answer right, but the working is blurred or partly unreadable) | "formula" (wrong formula) | "wrong" (final answer wrong or missing) | "unclear".
+"got": marks for that part. ok = full. wrong = 0. small = full minus 1, or minus 2 for a worse slip, never more than 1 off when the part carries 2 marks or less. part = at least half of the marks, more for what you can read. The teacher's instructions below override this.`;
 async function bodyFor(job: any, c: any, memo: any) {
   const m = memo[c.homework_id] || (memo[c.homework_id] = await (async () => { const h = must(await db.from('homeworks').select('*').eq('id', c.homework_id).single()), key = must(await db.from('hw_keys').select('*').eq('homework_id', h.id).maybeSingle()) || { items: [], files: [] }, b = must(await db.from('batches').select('class_level,subject').eq('id', h.batch_id).maybeSingle()) || {}; const geo = (key.items || []).some((i: any) => i.fig); return { h, key, rules: await rulesOf(h, b), geo: geo ? await links('questions', (key.files || []).slice(0, 4)) : [] }; })());
-  const qs = plan(m.h, m.key), exam = m.h.kind === 'exam', kl = (m.key.items || []).map((i: any) => `${i.n}${i.part ? ' ' + i.part : ''}${i.bn ? ` (book no. ${i.bn})` : ''}: ${i.q}\n   answer: ${i.ans}${i.f ? '\n   formula: ' + i.f : ''}${i.fig ? '\n   fig: ' + i.fig : ''}`).join('\n');
+  const qs = plan(m.h, m.key, c.only_q), exam = m.h.kind === 'exam', kl = (m.key.items || []).map((i: any) => `${i.n}${i.part ? ' ' + i.part : ''}${i.bn ? ` (book no. ${i.bn})` : ''}: ${i.q}\n   answer: ${i.ans}${i.f ? '\n   formula: ' + i.f : ''}${i.fig ? '\n   fig: ' + i.fig : ''}`).join('\n');
   const sys = COMMON + '\n\n' + (exam ? EXR : HWR) + (m.rules.length ? '\n\nTeacher\'s instructions, always follow them:\n' + m.rules.map((r: any) => '- ' + r.body).join('\n') : '') + `\n\nFormat: {"a":[{"n":"","part":"","st":"","got":0,"w":"","cont":false,"marks":[{"page":1,"k":"line","box":[0,0,0,0],"t":""}]}]}`;
   const a = job.p_from > 1 ? job.p_from - 1 : 1, paths = c.pages.slice(a - 1, job.p_to), u = await links('scripts', paths);
   const user = [say(`Questions and marks: ${qs.map((q: any) => q.n + (q.parts.length > 1 || q.parts[0]?.k ? ' [' + q.parts.map((p: any) => `${p.k} ${p.m}`).join(', ') + ']' : ` [${q.m}]`)).join('; ')}\n\nAnswer key:\n${kl}`), ...m.geo.flatMap((x: string, i: number) => [say(`Teacher's correct figures ${i + 1}:`), pic(x)]), say(`The student's script, pages ${a} to ${job.p_to}${a < job.p_from ? ` (page ${a} was already checked and is only for context)` : ''}:`), ...u.flatMap((x, i) => [say(`Page ${a + i}:`), pic(x)])];
@@ -93,29 +94,36 @@ async function bodyFor(job: any, c: any, memo: any) {
 }
 
 // ---------- put the parts together ----------
-function combine(h: any, key: any, rules: number, jobs: any[], pages: number) {
-  const qs = plan(h, key), exam = h.kind === 'exam', all: any[] = []; jobs.sort((a, b) => a.part - b.part).forEach((j) => (j.result?.a || []).forEach((x: any) => all.push({ ...x, _j: j })));
+function combine(h: any, key: any, rules: number, jobs: any[], pages: number, only?: string[] | null) {
+  const qs = plan(h, key, only), exam = h.kind === 'exam', all: any[] = []; jobs.sort((a, b) => a.part - b.part).forEach((j) => (j.result?.a || []).forEach((x: any) => all.push({ ...x, _j: j })));
   const bn: Record<string, string> = {}; (key?.items || []).forEach((i: any) => { if (i.bn) bn[nd(i.bn)] = nd(i.n); }); const names = new Set(qs.map((q: any) => nd(q.n))); const nn = (x: any) => { const v = nd(x.n); return names.has(v) ? v : bn[v] || v; };
   const marks: any[] = []; let need = false;
   const q = qs.map((z: any) => ({ n: z.n, m: z.m, p: z.parts.map((p: any) => {
     const l = all.filter((x) => nn(x) === nd(z.n) && (nd(x.part) === nd(p.k) || (!p.k && !x.part) || (z.parts.length === 1))); if (!l.length) return { k: p.k, m: p.m, st: 'none', got: 0, w: '' };
-    const fin = l.filter((x) => !x.cont), e = (fin.length ? fin : l)[(fin.length ? fin : l).length - 1]; let st = ['ok', 'wrong', 'formula', 'small', 'unclear'].includes(e.st) ? e.st : 'unclear'; if (!exam && st === 'small') st = 'ok'; if (!fin.length && st !== 'ok') st = st === 'unclear' ? st : 'wrong';
-    const g = Number(e.got), m = +p.m; let got = 0; if (st === 'ok') got = m; else if (st === 'small') got = Number.isFinite(g) ? (rules ? clamp(g, 0, m) : clamp(g, m - (m <= 2 ? 1 : 2), m - 1)) : m - 1; else if (st === 'formula' && rules && Number.isFinite(g)) got = clamp(g, 0, m); got = Math.max(0, Math.round(got * 2) / 2); if (st === 'unclear') need = true;
+    const fin = l.filter((x) => !x.cont), e = (fin.length ? fin : l)[(fin.length ? fin : l).length - 1]; let st = ['ok', 'wrong', 'formula', 'small', 'part', 'unclear'].includes(e.st) ? e.st : 'unclear'; if (!exam && (st === 'small' || st === 'part')) st = 'ok'; if (!fin.length && st !== 'ok') st = st === 'unclear' ? st : 'wrong';
+    const g = Number(e.got), m = +p.m; let got = 0; if (st === 'ok') got = m; else if (st === 'small') got = Number.isFinite(g) ? (rules ? clamp(g, 0, m) : clamp(g, m - (m <= 2 ? 1 : 2), m - 1)) : m - 1; else if (st === 'part') got = clamp(Number.isFinite(g) ? g : m / 2, m / 2, Math.max(m / 2, m - 0.5)); else if (st === 'formula' && rules && Number.isFinite(g)) got = clamp(g, 0, m); got = Math.max(0, Math.round(got * 2) / 2); if (st === 'unclear') need = true;
     l.forEach((x) => (Array.isArray(x.marks) ? x.marks : []).slice(0, 8).forEach((k: any) => { const pg = Number(k.page); if (!(pg >= x._j.p_from && pg <= x._j.p_to && pg <= pages)) return; let b = Array.isArray(k.box) ? k.box.map(Number) : []; if (b.length !== 4 || b.some((v: number) => !Number.isFinite(v) || v < 0 || v > 1000)) b = []; if (b.length) { b = [Math.min(b[0], b[2]), Math.min(b[1], b[3]), Math.max(b[0], b[2]), Math.max(b[1], b[3])]; if (b[2] - b[0] < 6 || b[3] - b[1] > 700) b = []; } const t = String(k.t || '').replace(/[$\\]/g, '').slice(0, 60); if (st === 'ok' && !exam) return; if (b.length || t) marks.push({ page: pg, k: k.k === 'circle' ? 'circle' : 'line', box: b, t, n: z.n }); }));
     return { k: p.k, m, st, got, w: st === 'ok' ? '' : String(e.w || '').slice(0, 40) };
   }) }));
   return { ...total(q, exam), q, marks: marks.slice(0, 300), need, v: 2 };
 }
-function total(q: any[], exam: boolean) { const max = q.reduce((a, z) => a + +z.m, 0), got = q.reduce((a, z) => a + z.p.reduce((s: number, p: any) => s + +p.got, 0), 0), fr = q.map((z) => z.p.filter((p: any) => p.st === 'ok' || p.st === 'small').length / (z.p.length || 1)); return { got, max, pct: Math.round(exam ? (got * 100) / (max || 1) : (fr.reduce((a, b) => a + b, 0) * 100) / (fr.length || 1)), wrong: q.filter((z) => z.p.some((p: any) => ['wrong', 'formula'].includes(p.st))).map((z) => z.n), none: q.filter((z) => z.p.every((p: any) => p.st === 'none')).map((z) => z.n) }; }
+function total(q: any[], exam: boolean) { // homework: % of the work that was done; exam: % of the marks
+  const max = q.reduce((a, z) => a + +z.m, 0), got = q.reduce((a, z) => a + z.p.reduce((s: number, p: any) => s + +p.got, 0), 0), did = q.map((z) => z.p.filter((p: any) => p.st !== 'none').length / (z.p.length || 1)), good = (p: any) => ['ok', 'small', 'part'].includes(p.st);
+  const none = q.filter((z) => z.p.every((p: any) => p.st === 'none')), wrong = q.filter((z) => z.p.some((p: any) => ['wrong', 'formula'].includes(p.st))), right = q.filter((z) => z.p.every(good));
+  return { got, max, pct: Math.round(exam ? (got * 100) / (max || 1) : (did.reduce((a, b) => a + b, 0) * 100) / (did.length || 1)), n: q.length, done: q.length - none.length, right: right.length, wrong: wrong.map((z) => z.n), none: none.map((z) => z.n), half: q.filter((z) => !none.includes(z) && !wrong.includes(z) && !right.includes(z)).map((z) => z.n) };
+}
 
 async function finish(ids: string[]) {
   for (const id of new Set(ids)) {
     const js = must(await db.from('ai_jobs').select('*').eq('check_id', id)) || []; if (!js.length || js.some((j: any) => !['done', 'failed'].includes(j.status))) continue; const c = must(await db.from('ai_checks').select('*').eq('id', id).eq('status', 'queued').maybeSingle()); if (!c) continue;
-    const bad = js.find((j: any) => j.status === 'failed'); if (bad) { await db.from('ai_checks').update({ status: 'failed', error: bad.error, done_at: new Date().toISOString() }).eq('id', id); continue; }
+    const bad = js.find((j: any) => j.status === 'failed'); if (bad) { await db.from('ai_checks').update({ status: 'failed', error: bad.error, done_at: new Date().toISOString() }).eq('id', id); if (c.redo) await db.from('redos').update({ status: 'review' }).eq('submission_id', c.submission_id).neq('status', 'done'); continue; }
     const h = must(await db.from('homeworks').select('*').eq('id', c.homework_id).single()), key = must(await db.from('hw_keys').select('*').eq('homework_id', h.id).maybeSingle()), b = must(await db.from('batches').select('class_level,subject').eq('id', h.batch_id).maybeSingle()) || {};
-    const r = combine(h, key, (await rulesOf(h, b)).length, js, c.pages.length); await db.from('ai_checks').update({ status: 'done', result: r, need: r.need, error: null, done_at: new Date().toISOString() }).eq('id', id);
-    const s = must(await db.from('ai_settings').select('auto_publish').eq('id', 1).single()); // one in ten still goes to the teacher
-    if (!c.trial && s.auto_publish && !r.need && Math.random() > 0.1) await db.from('submissions').update({ feedback: r, completion: r.pct, marks: r.got, status: 'published', ai_checked: true, checked_at: new Date().toISOString() }).eq('id', c.submission_id).eq('status', 'submitted');
+    const r = combine(h, key, (await rulesOf(h, b)).length, js, c.pages.length, c.only_q); await db.from('ai_checks').update({ status: 'done', result: r, need: r.need, error: null, done_at: new Date().toISOString() }).eq('id', id);
+    const s = must(await db.from('ai_settings').select('auto_publish').eq('id', 1).single()), auto = h.mode ? h.mode === 'auto' : s.auto_publish, now = new Date().toISOString();
+    if (c.redo) { await db.from('redos').update(auto && !r.need ? { result: r, status: 'done', done_at: now } : { status: 'review' }).eq('submission_id', c.submission_id).neq('status', 'done'); continue; }
+    if (c.trial) continue;
+    if (h.kind === 'exam') { if (auto && !r.need) must(await db.rpc('exam_put', { sid: c.submission_id, res: r, is_ai: true })); else if (auto) must(await db.rpc('exam_release', { hw: h.id, forced: false })); }
+    else if (auto && !r.need) await db.from('submissions').update({ feedback: r, completion: r.pct, marks: r.got, status: 'published', ai_checked: true, checked_at: now }).eq('id', c.submission_id).eq('status', 'submitted');
   }
 }
 async function jobDone(job: any, c: any, j: any, kind: string) {
@@ -128,9 +136,17 @@ const jobBad = (job: any, e: any) => db.from('ai_jobs').update({ status: job.tri
 async function enqueue(hw: string, subs: string[] | null, o: any = {}) {
   const s = await settings(), h = must(await db.from('homeworks').select('id').eq('id', hw).maybeSingle()); if (!h) return 0; const key = must(await db.from('hw_keys').select('status,items').eq('homework_id', hw).maybeSingle()); if (!key || key.status !== 'approved' || !(key.items || []).length) throw new Stop('nokeyans');
   let q = db.from('submissions').select('id,pages,status').eq('homework_id', hw); if (subs) q = q.in('id', subs); else q = q.eq('status', 'submitted'); const l = (must(await q) || []).filter((x: any) => (x.pages || []).length); if (!l.length) return 0;
-  const old = must(await db.from('ai_checks').select('submission_id,status,pages').eq('homework_id', hw).eq('trial', false)) || []; let n = 0; const model = o.model || s.model, meta = o.model ? o.meta || {} : s.meta;
-  for (const x of l) { const same = old.filter((c: any) => c.submission_id === x.id && JSON.stringify(c.pages) === JSON.stringify(x.pages)); if (!o.trial && same.some((c: any) => c.status === 'queued')) continue; if (!o.again && !o.trial && same.some((c: any) => c.status === 'done' || (o.auto && c.status === 'failed'))) continue;
+  const held = subs ? [] : (must(await db.from('exam_holds').select('submission_id').eq('homework_id', hw)) || []).map((x: any) => x.submission_id); const old = must(await db.from('ai_checks').select('submission_id,status,pages').eq('homework_id', hw).eq('trial', false)) || []; let n = 0; const model = o.model || s.model, meta = o.model ? o.meta || {} : s.meta;
+  for (const x of l) { if (held.includes(x.id)) continue; const same = old.filter((c: any) => c.submission_id === x.id && JSON.stringify(c.pages) === JSON.stringify(x.pages)); if (!o.trial && same.some((c: any) => c.status === 'queued')) continue; if (!o.again && !o.trial && same.some((c: any) => c.status === 'done' || (o.auto && c.status === 'failed'))) continue;
     const ci = await db.from('ai_checks').insert({ submission_id: x.id, homework_id: hw, pages: x.pages, model, meta, batch: !o.trial && !o.now && s.batch && !!meta.batch, trial: !!o.trial }).select('id').single(); if (ci.error?.code === '23505') continue; const c = must(ci), js: any[] = []; for (let a = 1, i = 0; a <= x.pages.length; a += PER) js.push({ check_id: c.id, part: i++, p_from: a, p_to: Math.min(x.pages.length, a + PER - 1) }); must(await db.from('ai_jobs').insert(js)); n++; }
+  return n;
+}
+
+// homework done again: only the questions that were wrong or missing
+async function redo(hw?: string, sub?: string) {
+  let q = db.from('redos').select('*,homeworks!inner(hw_keys!inner(status))').eq('homeworks.hw_keys.status', 'approved'); q = sub ? q.eq('submission_id', sub).neq('status', 'checking') : q.eq('status', 'submitted'); if (hw) q = q.eq('homework_id', hw); const l = must(await q.limit(100)) || []; if (!l.length) return 0; const s = await settings(); let n = 0;
+  for (const x of l) { if (!x.pages.length) continue; const up = must(await db.from('redos').update({ status: 'checking' }).eq('submission_id', x.submission_id).eq('status', x.status).select('submission_id')); if (!up.length) continue;
+    const c = must(await db.from('ai_checks').insert({ submission_id: x.submission_id, homework_id: x.homework_id, pages: x.pages, model: s.model, meta: s.meta, batch: !sub && s.batch && !!s.meta.batch, trial: true, redo: true, only_q: x.qs }).select('id').single()), js: any[] = []; for (let a = 1, i = 0; a <= x.pages.length; a += PER) js.push({ check_id: c.id, part: i++, p_from: a, p_to: Math.min(x.pages.length, a + PER - 1) }); must(await db.from('ai_jobs').insert(js)); n++; }
   return n;
 }
 
@@ -139,9 +155,12 @@ async function work() {
   const t0 = Date.now(), old = (m: number) => new Date(Date.now() - m * 6e4).toISOString();
   const st = must(await db.from('ai_jobs').select('id,tries,check_id').eq('status', 'run').lt('taken_at', old(4))) || []; for (const j of st) await jobBad(j, new Error('সময় শেষ')); await finish(st.map((j: any) => j.check_id));
   await pollBatches();
+  // marks were ready before the deadline → give them to everybody now
+  const wait = must(await db.from('exam_holds').select('homework_id').limit(1000)) || []; for (const id of new Set(wait.map((x: any) => x.homework_id))) { const q = await db.rpc('exam_release', { hw: id, forced: false }); if (q.error) console.warn(q.error.message); }
   let s: any; try { s = await settings(); } catch (e: any) { if (e.code === 'limit') return { stop: 'limit' }; return { stop: e.code || e.message }; }
   // deadline passed and the answers are approved → start by itself
   const due = must(await db.from('homeworks').select('id,hw_keys!inner(status)').eq('hw_keys.status', 'approved').lt('due_at', new Date().toISOString()).gt('due_at', old(4320))) || []; for (const h of due) { try { await enqueue(h.id, null, { auto: true }); } catch (e) { console.warn(e); } }
+  try { await redo(); } catch (e) { console.warn(e); }
   await sendBatches(s);
   const memo: any = {}; while (Date.now() - t0 < 50000) {
     const js = must(await db.rpc('ai_take', { n: 5, want_batch: false })) || []; if (!js.length) break; const cs = must(await db.from('ai_checks').select('*').in('id', js.map((j: any) => j.check_id))); let stop: any = null;
@@ -168,8 +187,9 @@ async function pollBatches() {
 }
 // old pictures: homework 3 days, exam 7 days after the result is out. "keep" and unpublished scripts stay.
 async function sweep() {
-  const l = must(await db.from('submissions').select('id,pages,checked_at,homeworks!inner(kind)').eq('status', 'published').eq('keep', false).neq('pages', '{}').lt('checked_at', new Date(Date.now() - 3 * 864e5).toISOString()).limit(20)) || [];
-  for (const x of l) { if (x.homeworks.kind === 'exam' && Date.now() - +new Date(x.checked_at) < 7 * 864e5) continue; const r = await db.storage.from('scripts').remove(x.pages); if (!r.error) await db.from('submissions').update({ pages: [] }).eq('id', x.id); }
+  const l = must(await db.from('submissions').select('id,pages,checked_at,homeworks!inner(kind)').eq('status', 'published').eq('keep', false).neq('pages', '{}').lt('checked_at', new Date(Date.now() - 3 * 864e5).toISOString()).order('checked_at').limit(60)) || [], ask = l.length ? (must(await db.from('recheck_asks').select('submission_id').eq('status', 'open').in('submission_id', l.map((x: any) => x.id))) || []).map((x: any) => x.submission_id) : [];
+  for (const x of l) { if (ask.includes(x.id)) continue; if (x.homeworks.kind === 'exam' && Date.now() - +new Date(x.checked_at) < 7 * 864e5) continue; const r = await db.storage.from('scripts').remove(x.pages); if (!r.error) await db.from('submissions').update({ pages: [] }).eq('id', x.id); }
+  const d = must(await db.from('redos').select('submission_id,pages').eq('status', 'done').neq('pages', '{}').lt('done_at', new Date(Date.now() - 3 * 864e5).toISOString()).limit(20)) || []; for (const x of d) { const r = await db.storage.from('scripts').remove(x.pages); if (!r.error) await db.from('redos').update({ pages: [] }).eq('submission_id', x.submission_id); }
 }
 
 const later = (p: Promise<unknown>) => { const q = p.catch((e) => console.error(e)); try { (globalThis as any).EdgeRuntime.waitUntil(q); } catch { /* local */ } };
@@ -180,6 +200,7 @@ Deno.serve(async (req: Request) => {
     const tk = (req.headers.get('Authorization') || '').replace(/^Bearer /, ''), u = tk ? (await db.auth.getUser(tk)).data?.user : null; if (!u) return out({ error: 'login' }, 401);
     const p = must(await db.from('profiles').select('role,approved').eq('id', u.id).maybeSingle()), admin = p?.role === 'admin'; if (!p || !(admin || (['teacher', 'assistant'].includes(p.role) && p.approved))) return out({ error: 'staff' }, 403);
     if (b.do === 'key') { const s = await settings(); void s; later(makeKey(b.hw)); return out({ ok: true }); }
+    if (b.do === 'check' && b.redo) { const n = await redo(b.hw, b.subs?.[0]); later(work()); return out({ ok: true, n }); }
     if (b.do === 'check') { const n = await enqueue(b.hw, b.subs || null, { again: b.again, now: b.now, ...(b.trial && admin ? { trial: true, model: b.model, meta: b.meta } : {}) }); later(work()); return out({ ok: true, n }); }
     if (b.do === 'rule') { // teacher's words → one short rule
       const t = String(b.text || '').trim().slice(0, 600); if (t.length < 3) return out({ error: 'short' }, 400); try { const s = await settings(); const j = await or('/chat/completions', { model: s.model, ...shape(s.meta, [{ role: 'system', content: 'A teacher tells how scripts must be checked. Rewrite it as ONE short clear rule in Bangla (at most 25 words) that can be used for other students\' scripts too: no student name, no question number unless the rule is only about that question. Keep exactly what the teacher wants, add nothing. JSON only: {"rule":""}' }, { role: 'user', content: (b.ctx ? 'Context: ' + String(b.ctx).slice(0, 300) + '\n' : '') + 'Teacher: ' + t }], 1500) }, 40000); await note('rule', s.model, s.meta, j); return out({ rule: String(readJson(textOf(j)).rule || t).slice(0, 400) }); } catch (e: any) { if (e.code && e.code !== 'limit') throw e; return out({ rule: t.slice(0, 400) }); }
