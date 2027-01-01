@@ -203,7 +203,7 @@
           const { error } = rd ? await sb.from('redos').insert({ submission_id: rd.sub, homework_id: id, student_id: me.id, qs: rd.qs, pages: all.map((d) => d.path) }) : await sb.from('submissions').upsert({ homework_id: id, student_id: me.id, pages: all.map((d) => d.path), status: 'submitted' }, { onConflict: 'homework_id,student_id' });
           if (error) throw error;
           location.hash = rd ? '#/result/' + id : '#/hw';
-        } catch (e) { err.textContent = done ? t('suPart').replace('#', num(done)) : t('err'); btn.disabled = false; btn.textContent = t('send'); document.querySelectorAll('.thumbs button').forEach((b) => { b.style.display = ''; }); }
+        } catch (e) { console.warn(e); const all2 = done === all.length, m = String((e && e.message) || ''); err.textContent = !rd && new Date(h.due_at) < new Date() ? t('suLate') : all2 && !/fetch|network|load failed/i.test(m) ? `${t('suSave')} (${m})` : done ? t('suPart').replace('#', num(done)) : t('err'); btn.disabled = false; btn.textContent = t('send'); document.querySelectorAll('.thumbs button').forEach((b) => { b.style.display = ''; }); }
       };
     };
     window.__rm = (i) => { drafts.splice(i, 1); paint(); };
